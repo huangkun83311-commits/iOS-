@@ -1,7 +1,7 @@
 # SessionSwitchTweak — 注入目标 APP 的轻量指纹/会话切换 dylib
 # rootless 构建，GitHub Actions (macOS) 交叉编译，ldid 签名，无需开发者证书
 
-ARCHS = arm64
+ARCHS = arm64 arm64e
 TARGET = iphone:clang:16.5:15.0
 THEOS_PACKAGE_SCHEME = rootless
 INSTALL_TARGET_PROCESSES = ChinaMobile
