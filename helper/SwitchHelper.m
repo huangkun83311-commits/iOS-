@@ -8,8 +8,6 @@
 #import <sys/un.h>
 #import <sys/wait.h>
 #import <sys/stat.h>
-#import <sys/select.h>
-#import <netinet/in.h>
 #import <unistd.h>
 #import <stdlib.h>
 #import <string.h>
@@ -358,40 +356,14 @@ static int listenUnix(void) {
     return fd;
 }
 
-static int listenTcp(uint16_t port) {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return -1;
-    int yes = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port = htons(port);
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) { close(fd); return -1; }
-    listen(fd, 5);
-    return fd;
-}
-
 static void startServer(void) {
-    int u = listenUnix();
-    int t = listenTcp(19950);
-    if (u < 0 && t < 0) return;
+    int fd = listenUnix();
+    if (fd < 0) return;
     for (;;) {
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        int maxfd = 0;
-        if (u >= 0) { FD_SET(u, &rfds); maxfd = u; }
-        if (t >= 0) { FD_SET(t, &rfds); maxfd = max(maxfd, t); }
-        select(maxfd + 1, &rfds, NULL, NULL, NULL);
-        if (u >= 0 && FD_ISSET(u, &rfds)) {
-            int c = accept(u, NULL, NULL);
-            if (c >= 0) { handleConn(c); close(c); }
-        }
-        if (t >= 0 && FD_ISSET(t, &rfds)) {
-            int c = accept(t, NULL, NULL);
-            if (c >= 0) { handleConn(c); close(c); }
-        }
+        int c = accept(fd, NULL, NULL);
+        if (c < 0) continue;
+        handleConn(c);
+        close(c);
     }
 }
 
