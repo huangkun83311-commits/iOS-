@@ -41,8 +41,24 @@ jobs:
           TARGET_CODESIGN: ldid
         run: make package ROOTLESS=1 FINALPACKAGE=1
 
+      - name: Capture link diagnostics
+        working-directory: tweak
+        env:
+          THEOS: ${{ github.workspace }}/theos
+          THEOS_PACKAGE_SCHEME: rootless
+        run: |
+          DF=$(find . -name 'SessionSwitchTweak.dylib' | head -1)
+          echo "dylib=$DF"
+          otool -l "$DF" | grep -A2 LC_RPATH || echo "no LC_RPATH"
+          otool -l "$DF" | grep -E 'LC_LOAD_DYLIB|name ' > rpath_report.txt
+          find . -name '*.ldflags' -exec sh -c 'echo "== $1"; cat "$1"' _ {} \; > ldflags_report.txt 2>&1
+          cat ldflags_report.txt
+
       - name: Upload deb artifact
         uses: actions/upload-artifact@v4
         with:
           name: session-switch-deb
-          path: tweak/packages/*.deb
+          path: |
+            tweak/packages/*.deb
+            tweak/rpath_report.txt
+            tweak/ldflags_report.txt
