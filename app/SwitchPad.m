@@ -374,8 +374,11 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
             NSString *masked = self.account[@"masked"] ?: self.account[@"account"] ?: @"—";
             self.homeTarget.text = masked;
             UIDevice *dev = [UIDevice currentDevice];
-            self.devModel.text = dev.model ?: @"—";
-            self.devOs.text = [NSString stringWithFormat:@"iOS %@", dev.systemVersion ?: @"—"];
+            NSDictionary *prof = cur[@"profile"] ?: @{};
+            NSString *model = prof[@"productType"] ?: dev.model;
+            NSString *osVer = prof[@"systemVersion"] ?: dev.systemVersion;
+            self.devModel.text = model ?: @"—";
+            self.devOs.text = [NSString stringWithFormat:@"iOS %@", osVer ?: @"—"];
             [self.table reloadData];
             self.statLabel.text = [NSString stringWithFormat:@"共 %lu 条备份 · 当前第 0 条",
                                    (unsigned long)self.backups.count];

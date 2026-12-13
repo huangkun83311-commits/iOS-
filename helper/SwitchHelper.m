@@ -20,6 +20,8 @@ static void helper_log(NSString *msg);
 static NSString * const kSwitchRoot = @"/var/mobile/Switcher";
 static NSString * const kProfileDir = @"/var/mobile/Switcher/profiles";
 static NSString * const kStagingDir = @"/var/mobile/Switcher/.staging";
+static NSString * const kActiveDir  = @"/var/mobile/Switcher/active";
+static NSString * const kRelProfile = @"Documents/.session/profile.json";
 static NSString * const kRegistry   = @"/var/mobile/Switcher/registry.json";
 static NSString * const kSockPath   = @"/var/mobile/Switcher/helper.sock";
 static const int kMobileUid = 501;
@@ -159,6 +161,30 @@ static NSDictionary *readAccount(NSString *dir) {
     return info;
 }
 
+#pragma mark - 画像（随快照存取，供注入 dylib 读取）
+
+static NSString *profilePath(NSString *dir) {
+    return [dir stringByAppendingPathComponent:kRelProfile];
+}
+
+static NSDictionary *readProfileJSON(NSString *dir) {
+    NSData *d = sh_raw([NSString stringWithFormat:@"cat '%@'", profilePath(dir)]);
+    if (!d) return nil;
+    NSError *err = nil;
+    id o = [NSJSONSerialization JSONObjectWithData:d options:0 error:&err];
+    return [o isKindOfClass:[NSDictionary class]] ? o : nil;
+}
+
+static void writeProfileJSON(NSString *dir, NSDictionary *profile) {
+    if (!profile.count) return;
+    NSData *d = [NSJSONSerialization dataWithJSONObject:profile options:0 error:nil];
+    NSString *b64 = [d base64EncodedStringWithOptions:0];
+    NSString *path = profilePath(dir);
+    sh([NSString stringWithFormat:@"mkdir -p '%@/Documents/.session'", dir]);
+    sh([NSString stringWithFormat:@"echo '%@' | base64 -d > '%@'", b64, path]);
+    sh([NSString stringWithFormat:@"chown -R %d:%d '%@/Documents/.session'", kMobileUid, kMobileGid, dir]);
+}
+
 #pragma mark - 注册表
 
 static NSMutableDictionary *loadRegistry(void) {
@@ -241,13 +267,15 @@ static NSDictionary *cmdBackup(NSString *name) {
         return @{@"ok": @NO, @"msg": @"归档校验失败"};
     }
 
-    NSDictionary *meta = @{
+    NSDictionary *profile = readProfileJSON(dir);
+    NSMutableDictionary *meta = [@{
         @"name": name,
         @"phone": acc[@"account"] ?: @"",
         @"masked": acc[@"masked"] ?: @"",
         @"loggedIn": acc[@"loggedIn"] ?: @NO,
         @"created": timestampName(),
-    };
+    } mutableCopy];
+    if (profile.count) meta[@"profile"] = profile;
     NSData *metaData = [NSJSONSerialization dataWithJSONObject:meta options:0 error:nil];
     [metaData writeToFile:[staging stringByAppendingPathComponent:@"meta.json"] atomically:YES];
 
@@ -290,10 +318,16 @@ static NSDictionary *cmdRestore(NSString *name) {
         return @{@"ok": @NO, @"msg": @"还原失败"};
     }
     sh([NSString stringWithFormat:@"chown -R %d:%d '%@'", kMobileUid, kMobileGid, dir]);
+    NSDictionary *profile = prof[@"profile"];
+    if ([profile isKindOfClass:[NSDictionary class]]) writeProfileJSON(dir, profile);
     launchApp();
 
     NSDictionary *acc = readAccount(dir);
-    return @{@"ok": @YES, @"msg": [NSString stringWithFormat:@"已还原 %@", name], @"account": acc};
+    NSMutableDictionary *resp = [@{@"ok": @YES,
+        @"msg": [NSString stringWithFormat:@"已还原 %@", name],
+        @"account": acc} mutableCopy];
+    if (profile) resp[@"profile"] = profile;
+    return [resp copy];
 }
 
 static NSDictionary *cmdDelete(NSString *name) {
@@ -326,7 +360,10 @@ static NSDictionary *handleCommand(NSDictionary *req) {
     NSString *name = req[@"name"] ?: @"";
     if ([cmd isEqualToString:@"current"]) {
         NSString *dir = resolveDataDir();
-        return @{@"ok": @YES, @"account": readAccount(dir)};
+        NSMutableDictionary *resp = [@{@"ok": @YES, @"account": readAccount(dir)} mutableCopy];
+        NSDictionary *profile = readProfileJSON(dir);
+        if (profile.count) resp[@"profile"] = profile;
+        return [resp copy];
     } else if ([cmd isEqualToString:@"list"]) {
         return @{@"ok": @YES, @"profiles": loadRegistry()[@"profiles"]};
     } else if ([cmd isEqualToString:@"backup"]) {
