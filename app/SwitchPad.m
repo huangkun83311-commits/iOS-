@@ -64,6 +64,23 @@ static NSArray<NSDictionary *> *loadBackups(void) {
     return @[];
 }
 
+static NSUInteger countSub(UIView *v) {
+    NSUInteger n = v.subviews.count;
+    for (UIView *s in v.subviews) n += countSub(s);
+    return n;
+}
+
+static void ss_log(NSString *line) {
+    NSString *path = @"/var/mobile/Switcher/pad_diag.log";
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:path]) [fm createFileAtPath:path contents:nil attributes:nil];
+    NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (!h) return;
+    [h seekToEndOfFile];
+    [h writeData:[[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]];
+    [h closeFile];
+}
+
 #pragma mark - 配色
 
 static UIColor *cBg(void) { return [UIColor colorWithRed:0.957 green:0.961 blue:0.976 alpha:1]; }
@@ -113,6 +130,15 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     self.view.backgroundColor = cBg();
     [self buildLayout];
     [self refresh];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    NSString *masked = self.account[@"masked"] ?: self.account[@"account"] ?: @"—";
+    ss_log([NSString stringWithFormat:@"viewDidAppear bounds=%@ subviews=%lu target=%@ backups=%lu",
+           NSStringFromCGRect(self.view.bounds),
+           (unsigned long)countSub(self.view), masked,
+           (unsigned long)self.backups.count]);
 }
 
 - (void)buildLayout {
