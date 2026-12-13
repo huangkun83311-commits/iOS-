@@ -419,7 +419,7 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 }
 
 - (void)doReset {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"隐私清理" message:@"将清空当前应用会话，还原为全新未登录环境，确认继续？" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"隐私清理" message:@"将先把当前环境留存为一条备份记录，再清空当前应用会话、还原为全新未登录环境，确认继续？" preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"清理" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull act) {
         [self runCommand:@{@"cmd": @"reset"}];

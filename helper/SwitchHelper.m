@@ -644,12 +644,28 @@ static NSDictionary *cmdDelete(NSString *name) {
 static NSDictionary *cmdReset(void) {
     NSString *dir = resolveDataDir();
     if (!dir) return @{@"ok": @NO, @"msg": @"未找到目标容器"};
+    NSDictionary *acc = readAccount(dir);
+    BOOL hadSession = [(acc[@"loggedIn"] ?: @NO) boolValue]
+        || [acc[@"account"] length] || [acc[@"masked"] length];
+    NSString *backedUp = @"";
+    // 隐私清理：先把当前会话留底成一条环境包（进备份记录，可随时切回），再清空当前环境。
+    if (hadSession) {
+        NSDictionary *b = cmdBackup(@"");
+        if ([b[@"ok"] boolValue]) {
+            backedUp = b[@"profile"][@"name"] ?: @"";
+        } else {
+            helper_log([NSString stringWithFormat:@"reset 留底备份失败: %@", b[@"msg"] ?: @""]);
+        }
+    }
     killApp();
     wipeContainer(dir);
     NSMutableDictionary *reg = loadRegistry();
     reg[@"active"] = @"";
     saveRegistry(reg);
-    return @{@"ok": @YES, @"msg": @"已还原为全新未登录环境"};
+    NSString *msg = backedUp.length
+        ? [NSString stringWithFormat:@"已留存备份 %@，当前还原为全新未登录环境", backedUp]
+        : @"已还原为全新未登录环境";
+    return @{@"ok": @YES, @"msg": msg};
 }
 
 #pragma mark - 命令分发
