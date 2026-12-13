@@ -1,6 +1,7 @@
 // SessionSwitchTweak.xm
 // 仅注入目标 APP；从本机 /var/mobile/Switcher/active/profile.json 读取当前记录画像并返回。
 // 读不到画像时一律回落原实现，保证 APP 正常启动。
+// hook_probe.log 为真机探针：记录加载事件与各标识返回值，验证 Hook 是否生效。
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -36,23 +37,48 @@ static NSUUID *ss_uuid(NSString *key) {
     return nil;
 }
 
+static void ss_probe(const char *tag, NSString *val) {
+    const char *path = "/var/mobile/Switcher/hook_probe.log";
+    FILE *f = fopen(path, "a");
+    if (!f) return;
+    time_t t = time(NULL);
+    char ts[32];
+    strftime(ts, sizeof(ts), "%H:%M:%S", localtime(&t));
+    const char *s = val ? val.UTF8String : "(null)";
+    fprintf(f, "[%s] %s = %s\n", ts, tag, s);
+    fclose(f);
+}
+
+%ctor {
+    ss_probe("init", @"SessionSwitchTweak loaded");
+}
+
 %hook UIDevice
 
 - (NSUUID *)identifierForVendor {
+    NSUUID *orig = %orig;
     NSUUID *fake = ss_uuid(@"idfv");
-    return fake ?: %orig;
+    NSUUID *ret = fake ?: orig;
+    ss_probe("IDFV", ret.UUIDString);
+    return ret;
 }
 
 - (NSString *)model {
-    return ss_field(@"productType", %orig);
+    NSString *ret = ss_field(@"productType", %orig);
+    ss_probe("model", ret);
+    return ret;
 }
 
 - (NSString *)systemVersion {
-    return ss_field(@"systemVersion", %orig);
+    NSString *ret = ss_field(@"systemVersion", %orig);
+    ss_probe("systemVersion", ret);
+    return ret;
 }
 
 - (NSString *)name {
-    return ss_field(@"deviceName", %orig);
+    NSString *ret = ss_field(@"deviceName", %orig);
+    ss_probe("deviceName", ret);
+    return ret;
 }
 
 %end
@@ -60,8 +86,11 @@ static NSUUID *ss_uuid(NSString *key) {
 %hook ASIdentifierManager
 
 - (NSUUID *)advertisingIdentifier {
+    NSUUID *orig = %orig;
     NSUUID *fake = ss_uuid(@"idfa");
-    return fake ?: %orig;
+    NSUUID *ret = fake ?: orig;
+    ss_probe("IDFA", ret.UUIDString);
+    return ret;
 }
 
 %end
