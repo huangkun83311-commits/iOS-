@@ -376,7 +376,7 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
             UIDevice *dev = [UIDevice currentDevice];
             NSDictionary *prof = cur[@"profile"] ?: @{};
             NSString *model = prof[@"productType"] ?: dev.model;
-            NSString *osVer = prof[@"systemVersion"] ?: dev.systemVersion;
+            NSString *osVer = prof[@"productVersion"] ?: dev.systemVersion;
             self.devModel.text = model ?: @"—";
             self.devOs.text = [NSString stringWithFormat:@"iOS %@", osVer ?: @"—"];
             [self.table reloadData];
