@@ -117,6 +117,18 @@ static void ss_probe_c_layer(void) {
 static int (*orig_sysctlbyname)(const char *name, void *oldp, size_t *oldlenp,
                                  void *newp, size_t newlen);
 static int (*orig_uname)(struct utsname *buf);
+static NSString *(*orig_pvs)(id self, SEL _cmd);
+
+static NSString *repl_pvs(id self, SEL _cmd) {
+    NSString *ver = ss_field(@"systemVersion", nil);
+    if (ver.length) {
+        ss_probe("systemVersionString", ver);
+        return ver;
+    }
+    NSString *orig = orig_pvs(self, _cmd);
+    ss_probe("systemVersionString", orig);
+    return orig;
+}
 
 static NSString *ss_spoof_machine(void) {
     return ss_field(@"productType", nil);
@@ -181,6 +193,18 @@ static void ss_install_c_hooks(void) {
     MSHookFunction((void *)&sysctlbyname, (void *)ss_hook_sysctlbyname,
                    (void **)&orig_sysctlbyname);
     MSHookFunction((void *)&uname, (void *)ss_hook_uname, (void **)&orig_uname);
+
+    // NSProcessInfo.operatingSystemVersionString：ObjC swizzle 未实际路由，
+    // 改在 IMP 入口打补丁兜底。
+    Method pvs = class_getInstanceMethod([NSProcessInfo class],
+                                        @selector(operatingSystemVersionString));
+    if (pvs) {
+        IMP pvsOrig = method_getImplementation(pvs);
+        MSHookFunction((void *)pvsOrig, (void *)repl_pvs, (void **)&orig_pvs);
+        ss_probe("C-hook", @"pvs IMP hooked");
+    } else {
+        ss_probe("C-hook", @"pvs method not found");
+    }
     ss_probe("C-hook", [@"installed via " stringByAppendingString:[NSString stringWithUTF8String:resolved]]);
 }
 
@@ -241,23 +265,6 @@ static void ss_install_c_hooks(void) {
 
 @end
 
-#pragma mark - NSProcessInfo（系统版本）
-
-@interface NSProcessInfo (SS)
-- (NSString *)ss_operatingSystemVersionString;
-@end
-
-@implementation NSProcessInfo (SS)
-- (NSString *)ss_operatingSystemVersionString {
-    NSDictionary *p = ss_profile();
-    NSString *ver = p[@"systemVersion"];
-    ss_probe("pvs.ver", ver ?: @"(nil)");
-    ss_probe("pvs.dict", p.description ?: @"(nil)");
-    if (ver.length) return ver;
-    return [self ss_operatingSystemVersionString];
-}
-@end
-
 #pragma mark - NSTimeZone（时区）
 
 @interface NSTimeZone (SS)
@@ -316,15 +323,15 @@ static void ss_init(void) {
     ss_swizzle([UIDevice class], @selector(systemVersion), @selector(ss_systemVersion));
     ss_swizzle([UIDevice class], @selector(name), @selector(ss_name));
     ss_swizzle([ASIdentifierManager class], @selector(advertisingIdentifier), @selector(ss_advertisingIdentifier));
-    BOOL okPVS = ss_swizzle([NSProcessInfo class], @selector(operatingSystemVersionString), @selector(ss_operatingSystemVersionString));
-    ss_probe("swizzle.pvs", okPVS ? @"hit" : @"miss");
-    ss_probe("profile", ss_profile().description ?: @"(nil)");
     ss_swizzle_class([NSTimeZone class], @selector(defaultTimeZone), @selector(ss_defaultTimeZone));
     ss_swizzle_class([NSTimeZone class], @selector(systemTimeZone), @selector(ss_systemTimeZone));
     ss_swizzle_class([NSLocale class], @selector(currentLocale), @selector(ss_currentLocale));
     ss_swizzle_class([NSLocale class], @selector(autoupdatingCurrentLocale), @selector(ss_autoupdatingCurrentLocale));
 
-    // 主动读取一次，验证 swizzle 是否返回伪装值（不依赖 APP 何时调用）。
+    // 先安装 C 层 hook（含 pvs IMP 兜底），再主动读取验证。
+    ss_install_c_hooks();
+    ss_probe("profile", ss_profile().description ?: @"(nil)");
+
     @autoreleasepool {
         UIDevice *dev = [UIDevice currentDevice];
         ss_probe("IDFV", dev.identifierForVendor.UUIDString);
@@ -335,6 +342,5 @@ static void ss_init(void) {
         ss_probe("timezone", [NSTimeZone defaultTimeZone].name);
         ss_probe("locale", [NSLocale currentLocale].localeIdentifier);
     }
-    ss_install_c_hooks();
     ss_probe_c_layer();
 }
