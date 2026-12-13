@@ -408,6 +408,20 @@ static void launchApp(void) {
     sh([NSString stringWithFormat:@"uiopen --bundleid %@", kBundleId]);
 }
 
+static BOOL appRunning(void) {
+    NSString *ps = sh_out([NSString stringWithFormat:@"ps -e -o comm= 2>/dev/null | grep -x '%@'", kExecName]);
+    return ps.length > 0;
+}
+
+// 拉起目标进程并等待注入层命令监听就绪（constructor 注入即起监听）。
+static void ensureAppReady(void) {
+    if (!appRunning()) launchApp();
+    for (int i = 0; i < 10; i++) {
+        usleep(500 * 1000);
+        if (appRunning()) return;
+    }
+}
+
 #pragma mark - 快照操作
 
 static void wipeContainer(NSString *dir) {
@@ -444,6 +458,7 @@ static NSDictionary *cmdBackup(NSString *name) {
     NSDictionary *profile = ensureProfile(dir, acc[@"account"] ?: @"");
 
     // 进程仍在运行时，通知注入层把本 group 凭证导出到 .session/keychain.json。
+    ensureAppReady();
     NSDictionary *kcExp = helper_dispatch(dir, @"export-keychain");
     if (kcExp) helper_log([NSString stringWithFormat:@"backup keychain export ok=%@ count=%@",
                            kcExp[@"ok"] ?: @"?", kcExp[@"count"] ?: @"?"]);
@@ -546,7 +561,7 @@ static NSDictionary *cmdRestore(NSString *name) {
     sh([NSString stringWithFormat:@"chown -R %d:%d '%@'", kMobileUid, kMobileGid, dir]);
     NSDictionary *profile = prof[@"profile"];
     if ([profile isKindOfClass:[NSDictionary class]]) writeProfileJSON(dir, profile);
-    launchApp();
+    ensureAppReady();
 
     // 通知注入层在目标进程内导入钥匙串（SecItem 导回本 group 凭证）。
     NSDictionary *kc = helper_dispatch(dir, @"import-keychain");
