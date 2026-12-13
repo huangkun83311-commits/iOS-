@@ -1,0 +1,7 @@
+Package: com.kun.switchpad
+Name: SwitchPad
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Local session snapshot console for the target app
+Maintainer: kun
+Section: Applications

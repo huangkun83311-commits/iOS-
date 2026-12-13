@@ -64,3 +64,43 @@ jobs:
             tweak/packages/*.deb
             tweak/rpath_report.txt
             tweak/dryrun.txt
+
+  app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: brew install make ldid
+
+      - name: Setup Theos
+        uses: actions/checkout@v4
+        with:
+          repository: theos/theos
+          ref: master
+          submodules: recursive
+          path: theos
+
+      - name: Download iOS SDK (16.5)
+        run: |
+          git clone --quiet -n --depth=1 --filter=tree:0 https://github.com/theos/sdks.git
+          cd sdks
+          git sparse-checkout set --no-cone iPhoneOS16.5.sdk
+          git checkout
+          mkdir -p $THEOS/sdks
+          mv *.sdk $THEOS/sdks
+        env:
+          THEOS: ${{ github.workspace }}/theos
+
+      - name: Build rootless app
+        working-directory: app
+        env:
+          THEOS: ${{ github.workspace }}/theos
+          THEOS_PACKAGE_SCHEME: rootless
+        run: make package ROOTLESS=1 FINALPACKAGE=1
+
+      - name: Upload app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: switchpad-app
+          path: app/packages/*.deb

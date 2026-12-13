@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <link rel="stylesheet" href="style.css">
+  <title>SwitchPad</title>
+</head>
+<body>
+  <!-- ============ 页面：主页（清理） ============ -->
+  <section id="page-home" class="page active">
+    <header class="nav">
+      <div class="nav-left">
+        <span class="nav-title">支持与授权</span>
+        <span class="nav-dots">…</span>
+      </div>
+      <div class="nav-right">
+        <span class="nav-help">?</span>
+        <button class="mode-btn">增强模式 ▾</button>
+      </div>
+    </header>
+
+    <div class="announce">
+      <span class="announce-ico">📣</span>
+      <span class="announce-text">公告 · 遇到应用适配问题请联系代理</span>
+      <span class="announce-arrow">›</span>
+    </div>
+
+    <div class="card">
+      <div class="row-between">
+        <span class="badge-green">已是最新</span>
+        <span class="ver" id="home-version">v1.0.0</span>
+      </div>
+      <div class="info-line"><span class="info-label">地址</span><span class="info-value" id="home-location">中国 广东 潮州</span></div>
+      <div class="info-line"><span class="info-label">定位</span><span class="info-value" id="home-region">未获取 ›</span></div>
+    </div>
+
+    <div class="card">
+      <div class="row-between">
+        <div class="conn">
+          <div class="conn-title" id="home-conn">未连接</div>
+          <div class="conn-sub">出口 IP：—</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="home-conn-toggle">
+          <span class="slider"></span>
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="stat-row">
+        <span class="stat-label">存储空间</span>
+        <span class="stat-value" id="home-storage">已用 — 剩余 —</span>
+        <span class="stat-pct" id="home-storage-pct">—</span>
+      </div>
+      <div class="bar"><div class="bar-fill" id="home-storage-bar"></div></div>
+      <div class="stat-row" style="margin-top:10px;">
+        <span class="stat-label">实时温度</span>
+        <span class="stat-temp" id="home-temp">—</span>
+      </div>
+    </div>
+
+    <div class="card" id="home-device" onclick="padToast('设备信息')">
+      <div class="row-between">
+        <div class="cell">
+          <div class="cell-ico">📱</div>
+          <div>
+            <div class="cell-title">设备信息</div>
+          </div>
+        </div>
+        <div class="cell-right">
+          <div class="cell-value" id="home-device-model">—</div>
+          <div class="cell-value" id="home-device-os">—</div>
+          <span class="cell-arrow">›</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" id="home-target" onclick="padToast('目标应用')">
+      <div class="row-between">
+        <div class="cell">
+          <div class="cell-ico">🗂</div>
+          <div>
+            <div class="cell-title">目标应用</div>
+            <div class="cell-sub" id="home-target-name">—</div>
+          </div>
+        </div>
+        <span class="cell-arrow">›</span>
+      </div>
+    </div>
+
+    <div class="action-row">
+      <button class="big-btn big-orange" onclick="padToast('隐私清理')">✨ 隐私清理</button>
+      <button class="big-btn big-blue" onclick="padToast('原始机器')">↺ 原始机器</button>
+    </div>
+  </section>
+
+  <!-- ============ 页面：备份记录 ============ -->
+  <section id="page-backups" class="page">
+    <header class="toolbar">
+      <button class="tool-btn" onclick="padToast('筛选')">筛选</button>
+      <button class="tool-btn" onclick="padToast('升序')">升序</button>
+      <button class="tool-btn" onclick="doBackup()">备…</button>
+      <button class="tool-btn" onclick="prevBackup()">上一个</button>
+      <button class="tool-btn" onclick="nextBackup()">下一个</button>
+      <button class="tool-btn" onclick="padToast('编辑')">编辑</button>
+    </header>
+
+    <div class="search">
+      <span class="search-ico">🔍</span>
+      <input id="search-input" type="text" placeholder="搜索备份名称" oninput="renderBackups()">
+    </div>
+
+    <div class="stat" id="backup-stat">共 0 条备份 · 当前第 0 条</div>
+
+    <div class="backup-list" id="backup-list"></div>
+  </section>
+
+  <!-- ============ 页面：设置（占位） ============ -->
+  <section id="page-settings" class="page">
+    <header class="nav"><span class="nav-title">设置</span></header>
+    <div class="placeholder">配置项待接入</div>
+  </section>
+
+  <!-- ============ 页面：多应用（占位） ============ -->
+  <section id="page-grid" class="page">
+    <header class="nav"><span class="nav-title">多应用</span></header>
+    <div class="placeholder">应用列表待接入</div>
+  </section>
+
+  <!-- ============ 底部 Tab ============ -->
+  <nav class="tabbar">
+    <button class="tab" data-page="page-home" onclick="switchTab('page-home', this)">
+      <span class="tab-ico">✨</span><span class="tab-label">清理</span>
+    </button>
+    <button class="tab active" data-page="page-backups" onclick="switchTab('page-backups', this)">
+      <span class="tab-ico">🕒</span><span class="tab-label">备份记录</span>
+    </button>
+    <button class="tab" data-page="page-settings" onclick="switchTab('page-settings', this)">
+      <span class="tab-ico">🎚</span><span class="tab-label">设置</span>
+    </button>
+    <button class="tab" data-page="page-grid" onclick="switchTab('page-grid', this)">
+      <span class="tab-ico">▦</span><span class="tab-label">多应用</span>
+    </button>
+  </nav>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
