@@ -612,8 +612,10 @@ static NSDictionary *handleCommand(NSDictionary *req) {
     NSString *name = req[@"name"] ?: @"";
     if ([cmd isEqualToString:@"current"]) {
         NSString *dir = resolveDataDir();
-        NSMutableDictionary *resp = [@{@"ok": @YES, @"account": readAccount(dir)} mutableCopy];
-        NSDictionary *profile = readProfileJSON(dir);
+        NSDictionary *acc = readAccount(dir);
+        // 画像缺失时兜底派生一份（已有值保留）；dylib 下次拉起即可读取。
+        NSDictionary *profile = ensureProfile(dir, acc[@"account"] ?: @"");
+        NSMutableDictionary *resp = [@{@"ok": @YES, @"account": acc} mutableCopy];
         if (profile.count) resp[@"profile"] = profile;
         return [resp copy];
     } else if ([cmd isEqualToString:@"list"]) {
@@ -727,6 +729,7 @@ int main(int argc, char *argv[]) {
         }
         NSString *dir = resolveDataDir();
         NSDictionary *acc = readAccount(dir);
+        ensureProfile(dir, acc[@"account"] ?: @"");
         helper_log([NSString stringWithFormat:@"started dir=%@ account=%@ masked=%@",
                     dir ?: @"(nil)", acc[@"account"] ?: @"", acc[@"masked"] ?: @""]);
         startServer();
