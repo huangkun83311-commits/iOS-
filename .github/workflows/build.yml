@@ -11,11 +11,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Theos
-        uses: Randomblock1/theos-action@v1
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential make perl rsync zip xz-utils fakeroot ldid
+
+      - name: Checkout theos
+        uses: actions/checkout@v4
         with:
-          theos-dir: theos
-          theos-sdks-branch: master
+          repository: theos/theos
+          ref: master
+          submodules: recursive
+          path: theos
+
+      - name: Checkout SDKs
+        uses: actions/checkout@v4
+        with:
+          repository: theos/sdks
+          ref: master
+          path: theos/sdks
+
+      - name: Install iOS cross toolchain (x86_64 runner)
+        run: |
+          mkdir -p theos/toolchain
+          curl -fL --retry 3 \
+            -o toolchain.tar.xz \
+            https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz
+          tar -xf toolchain.tar.xz -C theos/toolchain
+          rm -f toolchain.tar.xz
+          ls -R theos/toolchain | head -40
 
       - name: Build rootless deb
         working-directory: tweak
@@ -23,7 +48,7 @@ jobs:
           THEOS: ${{ github.workspace }}/theos
           THEOS_PACKAGE_SCHEME: rootless
           TARGET_CODESIGN: ldid
-        run: make package ROOTLESS=1
+        run: make package ROOTLESS=1 FINALPACKAGE=1
 
       - name: Upload deb artifact
         uses: actions/upload-artifact@v4
