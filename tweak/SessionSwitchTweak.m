@@ -215,11 +215,8 @@ static void kc_import(NSString *dir) {
 static void ss_cmd_poll(void) {
     NSString *dir = ss_dir();
     NSString *cmdPath = [dir stringByAppendingPathComponent:kRelCmd];
-    BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:cmdPath];
-    ss_probe("cmd", [NSString stringWithFormat:@"dir=%s path=%s exists=%d",
-                     dir.UTF8String, cmdPath.UTF8String, exists]);
-    NSData *d = exists ? [NSData dataWithContentsOfFile:cmdPath] : nil;
-    if (!d) { ss_probe("cmd", @"no-file"); return; }
+    NSData *d = [NSData dataWithContentsOfFile:cmdPath];
+    if (!d) return;
     NSDictionary *cmd = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
     if (!cmd) { ss_probe("cmd", @"json-nil"); return; }
     NSString *action = cmd[@"action"] ?: @"";

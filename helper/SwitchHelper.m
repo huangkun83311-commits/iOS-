@@ -266,19 +266,19 @@ static NSString *p_randMac(void) {
 static NSArray<NSDictionary *> *DEVICE_POOL(void) {
     return @[
         @{@"productType":@"iPhone15,2", @"model":@"iPhone 15", @"deviceBoard":@"D37AP",
-          @"screen":@"2556x1179", @"screenSize":@"6.1", @"screenPPI":@"460", @"memoryGB":@6,
+          @"screen":@"2556x1179", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@6,
           @"backCamera":@"4800万主摄+超广角", @"frontCamera":@"1200万前置"},
         @{@"productType":@"iPhone15,3", @"model":@"iPhone 15 Pro", @"deviceBoard":@"D83AP",
-          @"screen":@"2556x1179", @"screenSize":@"6.1", @"screenPPI":@"460", @"memoryGB":@8,
+          @"screen":@"2556x1179", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@8,
           @"backCamera":@"4800万三摄", @"frontCamera":@"1200万前置"},
         @{@"productType":@"iPhone16,1", @"model":@"iPhone 16", @"deviceBoard":@"D53AP",
-          @"screen":@"2622x1206", @"screenSize":@"6.3", @"screenPPI":@"460", @"memoryGB":@8,
+          @"screen":@"2622x1206", @"screenSize":@"6.3", @"screenPPI":@460, @"memoryGB":@8,
           @"backCamera":@"4800万双摄", @"frontCamera":@"1200万前置"},
         @{@"productType":@"iPhone16,2", @"model":@"iPhone 16 Pro", @"deviceBoard":@"D93AP",
-          @"screen":@"2622x1206", @"screenSize":@"6.3", @"screenPPI":@"460", @"memoryGB":@8,
+          @"screen":@"2622x1206", @"screenSize":@"6.3", @"screenPPI":@460, @"memoryGB":@8,
           @"backCamera":@"4800万三摄", @"frontCamera":@"1200万前置"},
         @{@"productType":@"iPhone14,2", @"model":@"iPhone 14", @"deviceBoard":@"D22AP",
-          @"screen":@"2532x1170", @"screenSize":@"6.1", @"screenPPI":@"460", @"memoryGB":@6,
+          @"screen":@"2532x1170", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@6,
           @"backCamera":@"4800万双摄", @"frontCamera":@"1200万前置"},
     ];
 }
