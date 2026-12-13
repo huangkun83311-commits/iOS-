@@ -273,8 +273,9 @@ static NSString *ss_spoof_machine(void) {
     return ss_field(@"productType", nil);
 }
 
-#pragma mark - sysctl 索引式 / IORegistry / MobileGestalt
+#pragma mark - sysctl 索引式 / IORegistry / MobileGestalt（本轮回退，待二分后恢复）
 
+#if 0
 static int (*orig_sysctl)(int *name, u_int namelen, void *oldp, size_t *oldlenp,
                           void *newp, size_t newlen);
 static CFTypeRef (*orig_ioreg_prop)(io_service_t entry, CFStringRef key,
@@ -341,6 +342,7 @@ static CFTypeRef ss_hook_mg_copy(CFStringRef key) {
     if (val.length) return (__bridge CFTypeRef)val;
     return orig_mg_copy(key);
 }
+#endif
 
 static int ss_hook_sysctlbyname(const char *name, void *oldp, size_t *oldlenp,
                                  void *newp, size_t newlen) {
