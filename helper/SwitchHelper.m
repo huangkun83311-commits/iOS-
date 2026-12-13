@@ -294,6 +294,11 @@ static NSArray<NSDictionary *> *CARRIER_POOL(void) {
 // 补齐画像缺失字段；已有值保留不覆盖。种子取账号（缺失用固定值），保证同号派生一致。
 static NSDictionary *ensureProfile(NSString *dir, NSString *account) {
     NSMutableDictionary *prof = [readProfileJSON(dir) mutableCopy] ?: [NSMutableDictionary dictionary];
+    // 校正旧遗留：数值字段若被存成字符串，清空后由下方 fill 以 NSNumber 重写。
+    for (NSString *k in @[@"batteryLevel", @"brightness", @"uptime",
+                         @"latitude", @"longitude", @"memoryGB", @"diskGB", @"screenPPI"]) {
+        if (prof[k] && [prof[k] isKindOfClass:NSString.class]) prof[k] = nil;
+    }
     pseed_with(account.length ? account : @"switcher-default");
 
     NSDictionary *dev = DEVICE_POOL()[prnd_n((uint32_t)DEVICE_POOL().count)];

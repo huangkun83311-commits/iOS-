@@ -259,7 +259,7 @@ static int (*orig_uname)(struct utsname *buf);
 static NSString *(*orig_pvs)(id self, SEL _cmd);
 
 static NSString *repl_pvs(id self, SEL _cmd) {
-    NSString *ver = ss_field(@"systemVersion", nil);
+    NSString *ver = ss_field(@"productVersion", nil);
     if (ver.length) {
         ss_probe("systemVersionString", ver);
         return ver;
@@ -466,7 +466,7 @@ static void ss_install_c_hooks(void) {
 }
 
 - (NSString *)ss_systemVersion {
-    NSString *ret = ss_field(@"systemVersion", [self ss_systemVersion]);
+    NSString *ret = ss_field(@"productVersion", [self ss_systemVersion]);
     ss_probe("systemVersion", ret);
     return ret;
 }
