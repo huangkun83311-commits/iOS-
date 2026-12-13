@@ -48,7 +48,7 @@ static int sh(NSString *cmd) {
     pid_t pid = fork();
     if (pid < 0) return -1;
     if (pid == 0) {
-        execl("/bin/sh", "sh", "-c", [cmd UTF8String], (char *)NULL);
+        execl("/var/jb/usr/bin/sh", "sh", "-c", [cmd UTF8String], (char *)NULL);
         _exit(127);
     }
     int status = 0;
@@ -65,7 +65,7 @@ static NSString *sh_out(NSString *cmd) {
         close(pipefd[0]);
         dup2(pipefd[1], STDOUT_FILENO);
         close(pipefd[1]);
-        execl("/bin/sh", "sh", "-c", [cmd UTF8String], (char *)NULL);
+        execl("/var/jb/usr/bin/sh", "sh", "-c", [cmd UTF8String], (char *)NULL);
         _exit(127);
     }
     close(pipefd[1]);

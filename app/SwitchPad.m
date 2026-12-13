@@ -1,82 +1,49 @@
 // SwitchPad.m
-// 手机端本地快照控制台：纯 UIKit 原生界面（不内嵌 WKWebView）。
-// 数据结构与管理端 CLI 对齐：profiles/<名称>/container.tar + meta.json，registry.json 记元数据。
+// 手机端本地快照控制台：纯 UIKit 原生界面。
+// 所有容器读写 / 进程控制经本地 Unix socket 交给 root 特权助手 SwitchHelper，
+// 壳自身受 iOS 沙盒限制，不直读目标应用容器。
 
 #import <UIKit/UIKit.h>
+#import <sys/socket.h>
+#import <sys/un.h>
+#import <unistd.h>
+#import <string.h>
+#import <dispatch/dispatch.h>
 
-static NSString * const kBundleId = @"cn.10086.app";
-static NSString * const kRegistry = @"/var/mobile/Switcher/registry.json";
+static NSString * const kSockPath = @"/var/mobile/Switcher/helper.sock";
 
 static void ss_log(NSString *line);
 static NSUInteger countSub(UIView *v);
 
-#pragma mark - 数据读取
+#pragma mark - 助手客户端（本地 Unix socket）
 
-static BOOL looksLikePhone(NSString *s) {
-    if (s.length != 11) return NO;
-    NSCharacterSet *digits = [NSCharacterSet decimalDigitCharacterSet];
-    return [s rangeOfCharacterFromSet:digits.invertedSet].location == NSNotFound && [s hasPrefix:@"1"];
+static NSDictionary *helperCall(NSDictionary *req) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return nil;
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, [kSockPath UTF8String], sizeof(addr.sun_path) - 1);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) { close(fd); return nil; }
+    NSData *reqData = [NSJSONSerialization dataWithJSONObject:req options:0 error:nil];
+    NSMutableData *out = [NSMutableData dataWithData:reqData];
+    char nl = '\n';
+    [out appendBytes:&nl length:1];
+    send(fd, out.bytes, out.length, 0);
+
+    NSMutableData *resp = [NSMutableData data];
+    char buf[4096];
+    ssize_t n;
+    while ((n = recv(fd, buf, sizeof(buf), 0)) > 0) {
+        [resp appendBytes:buf length:n];
+        if (memchr(buf, '\n', n)) break;
+    }
+    close(fd);
+    id o = resp.length ? [NSJSONSerialization JSONObjectWithData:resp options:0 error:nil] : nil;
+    return [o isKindOfClass:[NSDictionary class]] ? o : nil;
 }
 
-static NSString *resolveDataDir(NSFileManager *fm) {
-    NSString *base = @"/var/mobile/Containers/Data/Application";
-    NSError *err = nil;
-    NSArray *uuids = [fm contentsOfDirectoryAtPath:base error:&err];
-    NSUInteger metaNil = 0;
-    NSString *found = nil;
-    for (NSString *uuid in uuids) {
-        NSString *mp = [base stringByAppendingPathComponent:
-                        [uuid stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"]];
-        NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:mp];
-        if (meta == nil) { metaNil++; continue; }
-        if ([meta[@"MCMMetadataIdentifier"] isEqualToString:kBundleId]) {
-            found = [base stringByAppendingPathComponent:uuid];
-        }
-    }
-    ss_log([NSString stringWithFormat:@"resolve uuids=%lu metaNil=%lu err=%@ found=%@",
-           (unsigned long)uuids.count, (unsigned long)metaNil,
-           err.localizedDescription ?: @"none", found ?: @"(nil)"]);
-    return found;
-}
-
-static NSDictionary *readAccount(NSFileManager *fm, NSString *dir) {
-    NSMutableDictionary *info = [@{
-        @"account": @"", @"masked": @"", @"loggedIn": @NO,
-    } mutableCopy];
-    if (!dir) return info;
-    NSString *prefs = [dir stringByAppendingPathComponent:
-                        [NSString stringWithFormat:@"Library/Preferences/%@.plist", kBundleId]];
-    NSDictionary *pl = [NSDictionary dictionaryWithContentsOfFile:prefs];
-    if (pl) {
-        for (NSString *k in @[@"UserPhone", @"theUserAccountID", @"kHNCaiYunUserPhone", @"ASSDKUserIdKeyString"]) {
-            NSString *v = [pl[k] description];
-            if (looksLikePhone(v)) { info[@"account"] = v; break; }
-        }
-    }
-    NSString *ui = [dir stringByAppendingPathComponent:@"Documents/userInfo.a"];
-    NSDictionary *u = [NSDictionary dictionaryWithContentsOfFile:ui];
-    if (u) {
-        info[@"masked"] = [u[@"username"] description] ?: @"";
-        info[@"loggedIn"] = @([u[@"isLogin"] boolValue]);
-    }
-    ss_log([NSString stringWithFormat:@"readAccount prefs=%@ pl=%lu ui=%@ u=%lu acct=%@ masked=%@",
-           [fm fileExistsAtPath:prefs] ? @"y" : @"n", (unsigned long)pl.count,
-           [fm fileExistsAtPath:ui] ? @"y" : @"n", (unsigned long)u.count,
-           info[@"account"] ?: @"", info[@"masked"] ?: @""]);
-    return info;
-}
-
-static NSArray<NSDictionary *> *loadBackups(void) {
-    NSData *d = [NSData dataWithContentsOfFile:kRegistry];
-    if (d) {
-        id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
-        if ([obj isKindOfClass:[NSDictionary class]]) {
-            NSArray *p = obj[@"profiles"];
-            if ([p isKindOfClass:[NSArray class]]) return p;
-        }
-    }
-    return @[];
-}
+#pragma mark - 诊断 / 视图计数
 
 static NSUInteger countSub(UIView *v) {
     NSUInteger n = v.subviews.count;
@@ -161,11 +128,9 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     self.scroll.showsVerticalScrollIndicator = YES;
     [self.view addSubview:self.scroll];
 
-    // 主页面板
     self.homePanel = [self buildHome];
     [self.scroll addSubview:self.homePanel];
 
-    // 备份面板
     self.backupPanel = [self buildBackup];
     [self.scroll addSubview:self.backupPanel];
 
@@ -199,7 +164,6 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     UIView *panel = [[UIView alloc] init];
     panel.translatesAutoresizingMaskIntoConstraints = NO;
 
-    // 导航标题
     UILabel *title = label(@"支持与授权", 20, cText(), UIFontWeightBold);
     [panel addSubview:title];
     UIButton *mode = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -212,14 +176,12 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     mode.translatesAutoresizingMaskIntoConstraints = NO;
     [panel addSubview:mode];
 
-    // 公告
     UIView *ann = cardView();
     ann.backgroundColor = [UIColor colorWithRed:0.918 green:0.953 blue:1.0 alpha:1];
     UILabel *annText = label(@"公告 · 遇到应用适配问题请联系代理", 14, cBlue(), UIFontWeightRegular);
     [ann addSubview:annText];
     [panel addSubview:ann];
 
-    // 设备信息卡
     UIView *dev = cardView();
     UILabel *devTitle = label(@"设备信息", 16, cText(), UIFontWeightSemibold);
     UILabel *devModel = label(@"—", 14, cText(), UIFontWeightRegular);
@@ -229,7 +191,6 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     [dev addSubview:devOs];
     [panel addSubview:dev];
 
-    // 目标应用卡
     UIView *target = cardView();
     UILabel *tTitle = label(@"目标应用", 16, cText(), UIFontWeightSemibold);
     self.homeTarget = label(@"—", 13, cSub(), UIFontWeightRegular);
@@ -237,7 +198,6 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     [target addSubview:self.homeTarget];
     [panel addSubview:target];
 
-    // 大按钮
     UIButton *clean = [UIButton buttonWithType:UIButtonTypeSystem];
     [clean setTitle:@"✨ 隐私清理" forState:UIControlStateNormal];
     [clean setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
@@ -245,7 +205,7 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     clean.backgroundColor = cOrange();
     clean.layer.cornerRadius = 16;
     clean.translatesAutoresizingMaskIntoConstraints = NO;
-    [clean addTarget:self action:@selector(placeholder:) forControlEvents:UIControlEventTouchUpInside];
+    [clean addTarget:self action:@selector(doReset) forControlEvents:UIControlEventTouchUpInside];
     [panel addSubview:clean];
 
     UIButton *raw = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -315,18 +275,27 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     self.statLabel = label(@"共 0 条备份 · 当前第 0 条", 14, cSub(), UIFontWeightRegular);
     [panel addSubview:self.statLabel];
 
+    UIButton *add = [UIButton buttonWithType:UIButtonTypeSystem];
+    [add setTitle:@"＋ 备份当前" forState:UIControlStateNormal];
+    [add setTitleColor:cOrange() forState:UIControlStateNormal];
+    add.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    add.translatesAutoresizingMaskIntoConstraints = NO;
+    [add addTarget:self action:@selector(doBackup) forControlEvents:UIControlEventTouchUpInside];
+    [panel addSubview:add];
+
     self.table = [[UITableView alloc] init];
     self.table.translatesAutoresizingMaskIntoConstraints = NO;
     self.table.dataSource = self;
     self.table.delegate = self;
     self.table.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.table.backgroundColor = UIColor.clearColor;
-    [self.table registerClass:UITableViewCell.class forCellReuseIdentifier:@"cell"];
     [panel addSubview:self.table];
 
     [NSLayoutConstraint activateConstraints:@[
         [self.statLabel.topAnchor constraintEqualToAnchor:panel.topAnchor constant:14],
         [self.statLabel.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:4],
+        [add.centerYAnchor constraintEqualToAnchor:self.statLabel.centerYAnchor],
+        [add.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-4],
         [self.table.topAnchor constraintEqualToAnchor:self.statLabel.bottomAnchor constant:12],
         [self.table.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
         [self.table.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
@@ -388,19 +357,64 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     [self.tabBackup setTitleColor:(idx == 1 ? active : cSub()) forState:UIControlStateNormal];
 }
 
+#pragma mark - 数据 / 命令
+
 - (void)refresh {
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *dir = resolveDataDir(fm);
-    self.account = readAccount(fm, dir);
-    self.backups = loadBackups();
-    NSString *masked = self.account[@"masked"] ?: self.account[@"account"] ?: @"—";
-    self.homeTarget.text = masked;
-    [self.table reloadData];
-    self.statLabel.text = [NSString stringWithFormat:@"共 %lu 条备份 · 当前第 0 条", (unsigned long)self.backups.count];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary *cur = helperCall(@{@"cmd": @"current"});
+        NSDictionary *list = helperCall(@{@"cmd": @"list"});
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.account = cur[@"account"] ?: @{};
+            self.backups = list[@"profiles"] ?: @[];
+            NSString *masked = self.account[@"masked"] ?: self.account[@"account"] ?: @"—";
+            self.homeTarget.text = masked;
+            [self.table reloadData];
+            self.statLabel.text = [NSString stringWithFormat:@"共 %lu 条备份 · 当前第 0 条",
+                                   (unsigned long)self.backups.count];
+        });
+    });
+}
+
+- (void)runCommand:(NSDictionary *)req {
+    ss_log([NSString stringWithFormat:@"runCommand %@", req[@"cmd"]]);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary *resp = helperCall(req);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSString *msg = resp[@"msg"] ?: (resp[@"ok"] ? @"完成" : @"操作失败");
+            [self toast:msg];
+            [self refresh];
+        });
+    });
+}
+
+- (void)toast:(NSString *)msg {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"提示" message:msg preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)doBackup {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"备份当前账号" message:@"名称留空则用时间戳" preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *t) { t.placeholder = @"YYYY-MM-DD-HH-mm-ss"; }];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"备份" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull act) {
+        NSString *name = a.textFields.firstObject.text ?: @"";
+        [self runCommand:@{@"cmd": @"backup", @"name": name}];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)doReset {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"隐私清理" message:@"将清空当前应用会话，还原为全新未登录环境，确认继续？" preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"清理" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull act) {
+        [self runCommand:@{@"cmd": @"reset"}];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 - (void)placeholder:(UIButton *)b {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"提示" message:@"执行层待接入" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"提示" message:@"该功能待接入" preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
@@ -412,10 +426,11 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"cell" forIndexPath:indexPath];
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"cell"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"cell"];
     NSDictionary *p = self.backups[indexPath.row];
     cell.backgroundColor = UIColor.clearColor;
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     NSString *name = p[@"name"] ?: @"";
     NSString *sub = p[@"masked"] ?: p[@"phone"] ?: @"目标应用";
     cell.textLabel.text = name;
@@ -426,6 +441,32 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     return 72;
+}
+
+- (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
+    return YES;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSDictionary *p = self.backups[indexPath.row];
+    NSString *name = p[@"name"] ?: @"";
+    NSString *sub = p[@"masked"] ?: p[@"phone"] ?: @"";
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"还原备份"
+                                                             message:[NSString stringWithFormat:@"切换到 %@（%@）？", name, sub]
+                                                      preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"还原" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull act) {
+        [self runCommand:@{@"cmd": @"restore", @"name": name}];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (editingStyle == UITableViewCellEditingStyleDelete) {
+        NSDictionary *p = self.backups[indexPath.row];
+        [self runCommand:@{@"cmd": @"delete", @"name": p[@"name"] ?: @""}];
+    }
 }
 
 @end
