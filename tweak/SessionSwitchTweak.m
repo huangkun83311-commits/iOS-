@@ -97,7 +97,7 @@ static void ss_probe_c_layer(void) {
         ss_probe("uname.machine", [NSString stringWithUTF8String:u.machine]);
         ss_probe("uname.release", [NSString stringWithUTF8String:u.release]);
     }
-    io_service_t serv = IOServiceGetMatchingService(kIOMainPortDefault,
+    io_service_t serv = IOServiceGetMatchingService(kIOMasterPortDefault,
         IOServiceMatching("ARM64-Platform-Device"));
     if (serv) {
         CFTypeRef model = IORegistryEntryCreateCFProperty(serv, CFSTR("model"), kCFAllocatorDefault, 0);
