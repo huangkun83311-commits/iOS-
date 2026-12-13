@@ -6,6 +6,11 @@ TARGET = iphone:clang:16.5:15.0
 THEOS_PACKAGE_SCHEME = rootless
 INSTALL_TARGET_PROCESSES = ChinaMobile
 
+# 用 macOS 官方 codesign 做 ad-hoc 签名（产出 iOS15+ 要求的 DER entitlements 槽位），
+# 避免 ldid 空签名写出旧 plain(0x1000) 格式被 amfid 静默拒载。
+TARGET_CODESIGN = codesign
+TARGET_CODESIGN_FLAGS = -f - --timestamp=none
+
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = SessionSwitchTweak

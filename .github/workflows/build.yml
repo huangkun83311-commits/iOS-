@@ -38,7 +38,6 @@ jobs:
         env:
           THEOS: ${{ github.workspace }}/theos
           THEOS_PACKAGE_SCHEME: rootless
-          TARGET_CODESIGN: ldid
         run: make package ROOTLESS=1 FINALPACKAGE=1
 
       - name: Capture link diagnostics
