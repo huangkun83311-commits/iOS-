@@ -13,6 +13,17 @@ static NSString * const kSwitchRoot = @"/var/mobile/Switcher";
 static NSString * const kProfileDir = @"/var/mobile/Switcher/profiles";
 static NSString * const kRegistry = @"/var/mobile/Switcher/registry.json";
 
+static void pad_diag(NSString *line) {
+    NSString *p = @"/var/mobile/Switcher/pad_diag.log";
+    FILE *f = fopen(p.UTF8String, "a");
+    if (!f) return;
+    time_t t = time(NULL);
+    char ts[32];
+    strftime(ts, sizeof(ts), "%H:%M:%S", localtime(&t));
+    fprintf(f, "[%s] %s\n", ts, line.UTF8String);
+    fclose(f);
+}
+
 static BOOL looksLikePhone(NSString *s) {
     if (s.length != 11) return NO;
     NSCharacterSet *digits = [NSCharacterSet decimalDigitCharacterSet];
@@ -124,6 +135,7 @@ static NSDictionary *loadRegistry(NSFileManager *fm) {
 
 - (NSDictionary *)handleAction:(NSString *)action payload:(NSDictionary *)payload {
     NSFileManager *fm = [NSFileManager defaultManager];
+    pad_diag([NSString stringWithFormat:@"recv action=%@ payload=%@", action, payload]);
 
     if ([action isEqualToString:@"list"]) {
         NSDictionary *reg = loadRegistry(fm);
@@ -138,6 +150,7 @@ static NSDictionary *loadRegistry(NSFileManager *fm) {
                 @"size": p[@"size"] ?: @0,
             }];
         }
+        pad_diag([NSString stringWithFormat:@"list count=%lu", (unsigned long)backups.count]);
         return @{ @"data": @{ @"backups": backups } };
     }
 
@@ -145,6 +158,7 @@ static NSDictionary *loadRegistry(NSFileManager *fm) {
         NSString *dir = resolveDataDir(fm);
         NSMutableDictionary *acc = [[NSMutableDictionary alloc] initWithDictionary:readAccount(fm, dir)];
         acc[@"active"] = @"";
+        pad_diag([NSString stringWithFormat:@"current dir=%@ acc=%@", dir, acc]);
         return @{ @"data": acc };
     }
 
