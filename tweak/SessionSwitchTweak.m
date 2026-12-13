@@ -1,11 +1,12 @@
-// SessionSwitchTweak.xm
-// 仅注入目标 APP；画像与探针均落在本进程容器内（Documents/.session/）。
-// 读不到画像时一律回落原实现，保证 APP 正常启动。
-// hook_probe.log 为真机探针：记录加载事件与各标识返回值，验证 Hook 是否生效。
+// SessionSwitchTweak.m
+// 纯 Objective-C runtime swizzle，不依赖 CydiaSubstrate / ElleKit Hook 符号。
+// 画像与探针均落在本进程容器内（Documents/.session/）；读不到画像一律回落原实现。
+// hook_probe.log 为真机探针，记录加载事件与各标识返回值，验证 Hook 是否生效。
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <AdSupport/AdSupport.h>
+#import <objc/runtime.h>
 
 static NSString *ss_dir(void) {
     NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/.session"];
@@ -58,48 +59,79 @@ static void ss_probe(const char *tag, NSString *val) {
     fclose(f);
 }
 
-%ctor {
-    ss_probe("init", @"SessionSwitchTweak loaded");
+static void ss_swizzle(Class cls, SEL origSel, SEL newSel) {
+    Method orig = class_getInstanceMethod(cls, origSel);
+    if (!orig) return;
+    Method newM = class_getInstanceMethod(cls, newSel);
+    if (!newM) return;
+    method_exchangeImplementations(orig, newM);
 }
 
-%hook UIDevice
+#pragma mark - UIDevice
 
-- (NSUUID *)identifierForVendor {
-    NSUUID *orig = %orig;
+@interface UIDevice (SS)
+- (NSUUID *)ss_identifierForVendor;
+- (NSString *)ss_model;
+- (NSString *)ss_systemVersion;
+- (NSString *)ss_name;
+@end
+
+@implementation UIDevice (SS)
+
+- (NSUUID *)ss_identifierForVendor {
+    NSUUID *orig = [self ss_identifierForVendor];
     NSUUID *fake = ss_uuid(@"idfv");
     NSUUID *ret = fake ?: orig;
     ss_probe("IDFV", ret.UUIDString);
     return ret;
 }
 
-- (NSString *)model {
-    NSString *ret = ss_field(@"productType", %orig);
+- (NSString *)ss_model {
+    NSString *ret = ss_field(@"productType", [self ss_model]);
     ss_probe("model", ret);
     return ret;
 }
 
-- (NSString *)systemVersion {
-    NSString *ret = ss_field(@"systemVersion", %orig);
+- (NSString *)ss_systemVersion {
+    NSString *ret = ss_field(@"systemVersion", [self ss_systemVersion]);
     ss_probe("systemVersion", ret);
     return ret;
 }
 
-- (NSString *)name {
-    NSString *ret = ss_field(@"deviceName", %orig);
+- (NSString *)ss_name {
+    NSString *ret = ss_field(@"deviceName", [self ss_name]);
     ss_probe("deviceName", ret);
     return ret;
 }
 
-%end
+@end
 
-%hook ASIdentifierManager
+#pragma mark - ASIdentifierManager
 
-- (NSUUID *)advertisingIdentifier {
-    NSUUID *orig = %orig;
+@interface ASIdentifierManager (SS)
+- (NSUUID *)ss_advertisingIdentifier;
+@end
+
+@implementation ASIdentifierManager (SS)
+
+- (NSUUID *)ss_advertisingIdentifier {
+    NSUUID *orig = [self ss_advertisingIdentifier];
     NSUUID *fake = ss_uuid(@"idfa");
     NSUUID *ret = fake ?: orig;
     ss_probe("IDFA", ret.UUIDString);
     return ret;
 }
 
-%end
+@end
+
+#pragma mark - Constructor
+
+__attribute__((constructor))
+static void ss_init(void) {
+    ss_probe("init", @"SessionSwitchTweak loaded");
+    ss_swizzle([UIDevice class], @selector(identifierForVendor), @selector(ss_identifierForVendor));
+    ss_swizzle([UIDevice class], @selector(model), @selector(ss_model));
+    ss_swizzle([UIDevice class], @selector(systemVersion), @selector(ss_systemVersion));
+    ss_swizzle([UIDevice class], @selector(name), @selector(ss_name));
+    ss_swizzle([ASIdentifierManager class], @selector(advertisingIdentifier), @selector(ss_advertisingIdentifier));
+}

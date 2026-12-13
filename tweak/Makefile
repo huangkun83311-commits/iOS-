@@ -15,10 +15,9 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = SessionSwitchTweak
 
-SessionSwitchTweak_FILES = SessionSwitchTweak.xm
+SessionSwitchTweak_FILES = SessionSwitchTweak.m
 SessionSwitchTweak_CFLAGS = -fobjc-arc
 SessionSwitchTweak_FRAMEWORKS = Foundation UIKit CoreTelephony CoreLocation AdSupport SystemConfiguration Security
-# rootless 兼容层（ElleKit/CydiaSubstrate 软链）所在目录，供 @rpath 解析
-ADDITIONAL_LDFLAGS = -Wl,-rpath,/var/jb/Library/Frameworks -Wl,-rpath,/var/jb/usr/lib
+# 纯 runtime swizzle，不链接 CydiaSubstrate / ElleKit Hook 库，避免 @rpath framework 解析失败导致 dyld 拒载。
 
 include $(THEOS_MAKE_PATH)/tweak.mk
