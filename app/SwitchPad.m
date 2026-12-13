@@ -17,16 +17,23 @@ static BOOL looksLikePhone(NSString *s) {
 
 static NSString *resolveDataDir(NSFileManager *fm) {
     NSString *base = @"/var/mobile/Containers/Data/Application";
-    NSArray *uuids = [fm contentsOfDirectoryAtPath:base error:nil];
+    NSError *err = nil;
+    NSArray *uuids = [fm contentsOfDirectoryAtPath:base error:&err];
+    NSUInteger metaNil = 0;
+    NSString *found = nil;
     for (NSString *uuid in uuids) {
         NSString *mp = [base stringByAppendingPathComponent:
                         [uuid stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"]];
         NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:mp];
+        if (meta == nil) { metaNil++; continue; }
         if ([meta[@"MCMMetadataIdentifier"] isEqualToString:kBundleId]) {
-            return [base stringByAppendingPathComponent:uuid];
+            found = [base stringByAppendingPathComponent:uuid];
         }
     }
-    return nil;
+    ss_log([NSString stringWithFormat:@"resolve uuids=%lu metaNil=%lu err=%@ found=%@",
+           (unsigned long)uuids.count, (unsigned long)metaNil,
+           err.localizedDescription ?: @"none", found ?: @"(nil)"]);
+    return found;
 }
 
 static NSDictionary *readAccount(NSFileManager *fm, NSString *dir) {
@@ -49,6 +56,10 @@ static NSDictionary *readAccount(NSFileManager *fm, NSString *dir) {
         info[@"masked"] = [u[@"username"] description] ?: @"";
         info[@"loggedIn"] = @([u[@"isLogin"] boolValue]);
     }
+    ss_log([NSString stringWithFormat:@"readAccount prefs=%@ pl=%lu ui=%@ u=%lu acct=%@ masked=%@",
+           [fm fileExistsAtPath:prefs] ? @"y" : @"n", (unsigned long)pl.count,
+           [fm fileExistsAtPath:ui] ? @"y" : @"n", (unsigned long)u.count,
+           info[@"account"] ?: @"", info[@"masked"] ?: @""]);
     return info;
 }
 
