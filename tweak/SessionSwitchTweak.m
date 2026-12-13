@@ -572,6 +572,23 @@ static void ss_install_c_hooks(void) {
 }
 @end
 
+#pragma mark - NSProcessInfo（系统版本字符串）
+
+@interface NSProcessInfo (SS)
+- (NSString *)ss_operatingSystemVersionString;
+@end
+
+@implementation NSProcessInfo (SS)
+
+- (NSString *)ss_operatingSystemVersionString {
+    NSString *ver = ss_field(@"productVersion", nil);
+    NSString *ret = ver ?: [self ss_operatingSystemVersionString];
+    ss_probe("systemVersionString", ret);
+    return ret;
+}
+
+@end
+
 #pragma mark - Constructor
 
 __attribute__((constructor))
@@ -586,6 +603,7 @@ static void ss_init(void) {
     ss_swizzle_class([NSTimeZone class], @selector(systemTimeZone), @selector(ss_systemTimeZone));
     ss_swizzle_class([NSLocale class], @selector(currentLocale), @selector(ss_currentLocale));
     ss_swizzle_class([NSLocale class], @selector(autoupdatingCurrentLocale), @selector(ss_autoupdatingCurrentLocale));
+    ss_swizzle([NSProcessInfo class], @selector(operatingSystemVersionString), @selector(ss_operatingSystemVersionString));
 
     // 先安装 C 层 hook，再主动读取验证。
     ss_install_c_hooks();
