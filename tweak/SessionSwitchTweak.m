@@ -9,6 +9,7 @@
 #import <objc/runtime.h>
 #import <sys/sysctl.h>
 #import <sys/utsname.h>
+#import <dlfcn.h>
 #import <IOKit/IOKitLib.h>
 
 static NSString *ss_dir(void) {
@@ -107,6 +108,67 @@ static void ss_probe_c_layer(void) {
         }
         IOObjectRelease(serv);
     }
+}
+
+#pragma mark - C 层 hook
+
+static int (*orig_sysctlbyname)(const char *name, void *oldp, size_t *oldlenp,
+                                 void *newp, size_t newlen);
+static int (*orig_uname)(struct utsname *buf);
+
+static NSString *ss_spoof_machine(void) {
+    return ss_field(@"productType", nil);
+}
+
+static int ss_hook_sysctlbyname(const char *name, void *oldp, size_t *oldlenp,
+                                 void *newp, size_t newlen) {
+    int rc = orig_sysctlbyname(name, oldp, oldlenp, newp, newlen);
+    if (!oldp || !oldlenp || !name) return rc;
+    NSString *m = ss_spoof_machine();
+    if (!m.length) return rc;
+    if (strcmp(name, "hw.machine") == 0 || strcmp(name, "hw.model") == 0) {
+        const char *mv = m.UTF8String;
+        size_t ml = strlen(mv);
+        size_t n = ml < *oldlenp ? ml : *oldlenp;
+        memcpy(oldp, mv, n);
+        ((char *)oldp)[n] = '\0';
+        *oldlenp = n;
+    }
+    return rc;
+}
+
+static int ss_hook_uname(struct utsname *buf) {
+    int rc = orig_uname(buf);
+    NSString *m = ss_spoof_machine();
+    if (m.length && buf) {
+        strncpy(buf->machine, m.UTF8String, sizeof(buf->machine) - 1);
+        buf->machine[sizeof(buf->machine) - 1] = '\0';
+    }
+    return rc;
+}
+
+static void ss_install_c_hooks(void) {
+    // 运行时加载 ElleKit 提供的 substrate 兼容层，编译期不链接，避免 @rpath 解析拒载。
+    const char *paths[] = {
+        "/var/jb/usr/lib/libsubstrate.dylib",
+        "/var/jb/usr/lib/libellekit.dylib",
+        NULL
+    };
+    void *h = NULL;
+    for (int i = 0; paths[i]; i++) {
+        h = dlopen(paths[i], RTLD_NOW);
+        if (h) break;
+    }
+    if (!h) { ss_probe("C-hook", "dlopen failed"); return; }
+
+    typedef void (*MSHookFunction_t)(void *sym, void *rep, void **orig);
+    MSHookFunction_t MSHookFunction = (MSHookFunction_t)dlsym(h, "_MSHookFunction");
+    if (!MSHookFunction) { ss_probe("C-hook", "MSHookFunction missing"); return; }
+
+    MSHookFunction((void *)&sysctlbyname, (void *)ss_hook_sysctlbyname,
+                   (void **)&orig_sysctlbyname);
+    MSHookFunction((void *)&uname, (void *)ss_hook_uname, (void **)&orig_uname);
+    ss_probe("C-hook", "installed sysctlbyname/uname");
 }
 
 #pragma mark - UIDevice
@@ -255,5 +317,6 @@ static void ss_init(void) {
         ss_probe("timezone", [NSTimeZone defaultTimeZone].name);
         ss_probe("locale", [NSLocale currentLocale].localeIdentifier);
     }
+    ss_install_c_hooks();
     ss_probe_c_layer();
 }
