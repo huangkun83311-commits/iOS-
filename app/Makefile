@@ -5,6 +5,10 @@ ARCHS = arm64 arm64e
 TARGET = iphone:clang:16.5:15.0
 THEOS_PACKAGE_SCHEME = rootless
 
+# 与注入 dylib 一致：macOS codesign ad-hoc 签名，产出 iOS15+ 接受的 DER entitlements 槽位。
+TARGET_CODESIGN = codesign
+TARGET_CODESIGN_FLAGS = -f -s - --timestamp=none
+
 include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = SwitchPad
