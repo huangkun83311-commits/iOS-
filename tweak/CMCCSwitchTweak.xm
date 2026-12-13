@@ -21,13 +21,15 @@ static NSDictionary *cmcc_profile(void) {
 }
 
 static NSString *cmcc_field(NSString *key, NSString *fallback) {
-    id v = cmcc_profile()[key];
+    NSDictionary *p = cmcc_profile();
+    id v = p[key];
     if ([v isKindOfClass:NSString.class] && [(NSString *)v length] > 0) return v;
     return fallback;
 }
 
 static NSUUID *cmcc_uuid(NSString *key) {
-    id v = cmcc_profile()[key];
+    NSDictionary *p = cmcc_profile();
+    id v = p[key];
     if ([v isKindOfClass:NSString.class] && [(NSString *)v length] > 0) {
         return [[NSUUID alloc] initWithUUIDString:v];
     }
