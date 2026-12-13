@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.kun.switchhelper</string>
+    <key>Program</key>
+    <string>/var/jb/usr/bin/SwitchHelper</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/var/mobile/Switcher/helper.log</string>
+    <key>StandardErrorPath</key>
+    <string>/var/mobile/Switcher/helper.log</string>
+</dict>
+</plist>
