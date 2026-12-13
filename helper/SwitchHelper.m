@@ -435,9 +435,8 @@ static void launchApp(void) {
         return;
     }
     if (pid == 0) {
-        // 子进程切到 mobile 身份，注入 dylib 后常驻；父进程不 wait，交由 init 收养。
-        setgid(kMobileGid);
-        setuid(kMobileUid);
+        // 子进程保持 root 身份拉起（与实测可常驻的手动 fork 环境一致），注入 dylib 后常驻；
+        // 父进程不 wait，交由 init 收养。容器文件属主 mobile，root 可正常读写。
         setenv("DYLD_INSERT_LIBRARIES", [kDylibPath UTF8String], 1);
         execl([exec UTF8String], [[exec lastPathComponent] UTF8String], (char *)NULL);
         _exit(127);
