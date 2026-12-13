@@ -40,19 +40,19 @@ static NSUUID *cmcc_uuid(NSString *key) {
 
 - (NSUUID *)identifierForVendor {
     NSUUID *fake = cmcc_uuid(@"idfv");
-    return fake ?: [self %orig];
+    return fake ?: %orig;
 }
 
 - (NSString *)model {
-    return cmcc_field(@"productType", [self %orig]);
+    return cmcc_field(@"productType", %orig);
 }
 
 - (NSString *)systemVersion {
-    return cmcc_field(@"systemVersion", [self %orig]);
+    return cmcc_field(@"systemVersion", %orig);
 }
 
 - (NSString *)name {
-    return cmcc_field(@"deviceName", [self %orig]);
+    return cmcc_field(@"deviceName", %orig);
 }
 
 %end
@@ -61,7 +61,7 @@ static NSUUID *cmcc_uuid(NSString *key) {
 
 - (NSUUID *)advertisingIdentifier {
     NSUUID *fake = cmcc_uuid(@"idfa");
-    return fake ?: [self %orig];
+    return fake ?: %orig;
 }
 
 %end
