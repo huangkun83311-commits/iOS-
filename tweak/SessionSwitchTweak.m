@@ -260,6 +260,10 @@ static void ss_cmd_listen(void) {
 static int (*orig_sysctlbyname)(const char *name, void *oldp, size_t *oldlenp,
                                  void *newp, size_t newlen);
 static int (*orig_uname)(struct utsname *buf);
+
+// pvs(NSProcessInfo.operatingSystemVersionString) IMP 级补丁在 arm64e 上触发 SIGILL，
+// 本轮回退；ObjC 方法伪装改走 swizzle，底层 Gestalt 入口待后续单独验证。
+#if 0
 static NSString *(*orig_pvs)(id self, SEL _cmd);
 
 static NSString *repl_pvs(id self, SEL _cmd) {
@@ -272,6 +276,7 @@ static NSString *repl_pvs(id self, SEL _cmd) {
     ss_probe("systemVersionString", orig);
     return orig;
 }
+#endif
 
 static NSString *ss_spoof_machine(void) {
     return ss_field(@"productType", nil);
@@ -430,8 +435,8 @@ static void ss_install_c_hooks(void) {
     }
 #endif
 
-    // NSProcessInfo.operatingSystemVersionString：ObjC swizzle 未实际路由，
-    // 改在 IMP 入口打补丁兜底。
+#if 0
+    // NSProcessInfo.operatingSystemVersionString：IMP 级补丁在 arm64e 触发 SIGILL，已回退。
     Method pvs = class_getInstanceMethod([NSProcessInfo class],
                                         @selector(operatingSystemVersionString));
     if (pvs) {
@@ -441,6 +446,7 @@ static void ss_install_c_hooks(void) {
     } else {
         ss_probe("C-hook", @"pvs method not found");
     }
+#endif
     ss_probe("C-hook", [@"installed via " stringByAppendingString:[NSString stringWithUTF8String:resolved]]);
 }
 
