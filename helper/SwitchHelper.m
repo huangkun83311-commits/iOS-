@@ -362,7 +362,7 @@ static NSMutableDictionary *loadRegistry(void) {
         id o = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
         if ([o isKindOfClass:[NSDictionary class]]) return [o mutableCopy];
     }
-    return [@{@"profiles": [NSMutableArray array]} mutableCopy];
+    return [@{@"profiles": [NSMutableArray array], @"active": @""} mutableCopy];
 }
 
 static void saveRegistry(NSDictionary *reg) {
@@ -568,6 +568,7 @@ static NSDictionary *cmdBackup(NSString *name) {
     }
     [profs addObject:meta];
     reg[@"profiles"] = profs;
+    reg[@"active"] = name;
     saveRegistry(reg);
 
     return @{@"ok": @YES, @"msg": [NSString stringWithFormat:@"已备份 %@", name], @"profile": meta};
@@ -615,6 +616,8 @@ static NSDictionary *cmdRestore(NSString *name) {
     }
 
     NSDictionary *acc = readAccount(dir);
+    reg[@"active"] = name;
+    saveRegistry(reg);
     NSMutableDictionary *resp = [@{@"ok": @YES,
         @"msg": [NSString stringWithFormat:@"已还原 %@", name],
         @"account": acc} mutableCopy];
@@ -633,6 +636,7 @@ static NSDictionary *cmdDelete(NSString *name) {
     if (!found) return @{@"ok": @NO, @"msg": @"备份不存在"};
     sh([NSString stringWithFormat:@"rm -rf '%@/%@'", kProfileDir, name]);
     reg[@"profiles"] = keep;
+    if ([reg[@"active"] isEqualToString:name]) reg[@"active"] = @"";
     saveRegistry(reg);
     return @{@"ok": @YES, @"msg": @"已删除备份"};
 }
@@ -642,6 +646,9 @@ static NSDictionary *cmdReset(void) {
     if (!dir) return @{@"ok": @NO, @"msg": @"未找到目标容器"};
     killApp();
     wipeContainer(dir);
+    NSMutableDictionary *reg = loadRegistry();
+    reg[@"active"] = @"";
+    saveRegistry(reg);
     return @{@"ok": @YES, @"msg": @"已还原为全新未登录环境"};
 }
 
@@ -657,9 +664,11 @@ static NSDictionary *handleCommand(NSDictionary *req) {
         NSDictionary *profile = ensureProfile(dir, acc[@"account"] ?: @"");
         NSMutableDictionary *resp = [@{@"ok": @YES, @"account": acc} mutableCopy];
         if (profile.count) resp[@"profile"] = profile;
+        resp[@"active"] = loadRegistry()[@"active"] ?: @"";
         return [resp copy];
     } else if ([cmd isEqualToString:@"list"]) {
-        return @{@"ok": @YES, @"profiles": loadRegistry()[@"profiles"]};
+        NSMutableDictionary *reg = loadRegistry();
+        return @{@"ok": @YES, @"profiles": reg[@"profiles"], @"active": reg[@"active"] ?: @""};
     } else if ([cmd isEqualToString:@"backup"]) {
         return cmdBackup(name);
     } else if ([cmd isEqualToString:@"restore"]) {

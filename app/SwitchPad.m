@@ -98,6 +98,7 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 @property (nonatomic, strong) UIView *backupPanel;
 @property (nonatomic, strong) UITableView *table;
 @property (nonatomic, strong) NSArray<NSDictionary *> *backups;
+@property (nonatomic, copy) NSString *activeName;
 @property (nonatomic, copy) NSDictionary *account;
 @property (nonatomic, strong) UILabel *homeTarget;
 @property (nonatomic, strong) UILabel *devModel;
@@ -371,6 +372,7 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
         dispatch_async(dispatch_get_main_queue(), ^{
             self.account = cur[@"account"] ?: @{};
             self.backups = list[@"profiles"] ?: @[];
+            self.activeName = list[@"active"] ?: cur[@"active"] ?: @"";
             NSString *masked = self.account[@"masked"] ?: self.account[@"account"] ?: @"—";
             self.homeTarget.text = masked;
             UIDevice *dev = [UIDevice currentDevice];
@@ -380,8 +382,9 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
             self.devModel.text = model ?: @"—";
             self.devOs.text = [NSString stringWithFormat:@"iOS %@", osVer ?: @"—"];
             [self.table reloadData];
-            self.statLabel.text = [NSString stringWithFormat:@"共 %lu 条备份 · 当前第 0 条",
-                                   (unsigned long)self.backups.count];
+            NSString *curName = self.activeName.length ? self.activeName : @"全新环境";
+            self.statLabel.text = [NSString stringWithFormat:@"共 %lu 条备份 · 当前：%@",
+                                   (unsigned long)self.backups.count, curName];
         });
     });
 }
@@ -444,9 +447,14 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     NSString *name = p[@"name"] ?: @"";
     NSString *sub = p[@"masked"] ?: p[@"phone"] ?: @"目标应用";
+    NSString *created = p[@"created"] ?: @"";
     cell.textLabel.text = name;
     cell.textLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-    cell.detailTextLabel.text = sub;
+    BOOL isActive = [name isEqualToString:self.activeName];
+    cell.textLabel.textColor = isActive ? cBlue() : cText();
+    cell.detailTextLabel.text = created.length ? [NSString stringWithFormat:@"%@ · %@", sub, created] : sub;
+    cell.detailTextLabel.textColor = cSub();
+    cell.accessoryType = isActive ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     return cell;
 }
 
