@@ -249,14 +249,12 @@ static void ss_install_c_hooks(void) {
 
 @implementation NSProcessInfo (SS)
 - (NSString *)ss_operatingSystemVersionString {
-    NSString *ver = ss_field(@"systemVersion", nil);
-    if (ver.length) {
-        ss_probe("systemVersionString", ver);
-        return ver;
-    }
-    NSString *orig = [self ss_operatingSystemVersionString];
-    ss_probe("systemVersionString", orig);
-    return orig;
+    NSDictionary *p = ss_profile();
+    NSString *ver = p[@"systemVersion"];
+    ss_probe("pvs.ver", ver ?: @"(nil)");
+    ss_probe("pvs.dict", p.description ?: @"(nil)");
+    if (ver.length) return ver;
+    return [self ss_operatingSystemVersionString];
 }
 @end
 
