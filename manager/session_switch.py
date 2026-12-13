@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
 """
-中国移动 APP 账号会话备份 / 切换控制器（运行在电脑上，经 SSH 操作越狱 iPhone）
-仅针对 cn.10086.app，不做全局改机，不触碰其它 APP。
+目标 APP 账号会话备份 / 切换控制器（运行在电脑上，经 SSH 操作越狱 iPhone）
+仅作用于目标 APP，不做全局改机，不触碰其它 APP。
 
 用法:
-  python cmcc_switch.py current                 # 查看当前登录账号
-  python cmcc_switch.py list                    # 列出已存备份
-  python cmcc_switch.py backup [名称]           # 备份当前账号；省略名称则用时间戳
-  python cmcc_switch.py reset                  # 清空成全新未登录环境
-  python cmcc_switch.py restore <名称>          # 还原指定备份
-  python cmcc_switch.py delete <名称>          # 删除指定备份
-  python cmcc_switch.py kill                    # 结束中国移动 APP
-  python cmcc_switch.py launch                  # 拉起中国移动 APP
+  python session_switch.py current                 # 查看当前登录账号
+  python session_switch.py list                    # 列出已存备份
+  python session_switch.py backup [名称]           # 备份当前账号；省略名称则用时间戳
+  python session_switch.py reset                  # 清空成全新未登录环境
+  python session_switch.py restore <名称>          # 还原指定备份
+  python session_switch.py delete <名称>          # 删除指定备份
+  python session_switch.py kill                    # 结束目标 APP
+  python session_switch.py launch                  # 拉起目标 APP
 """
 import paramiko, os, sys, json, time, tempfile, plistlib, re, stat
 
@@ -21,7 +21,7 @@ USER = "root"
 PWD  = "zxcasd"
 BUNDLE_ID = "cn.10086.app"
 EXEC_NAME = "ChinaMobile"
-SWITCH_ROOT = "/var/mobile/CMCC_Switch"
+SWITCH_ROOT = "/var/mobile/Switcher"
 PROFILE_DIR = SWITCH_ROOT + "/profiles"
 STAGING_DIR = SWITCH_ROOT + "/.staging"
 REGISTRY = SWITCH_ROOT + "/registry.json"
@@ -335,11 +335,11 @@ def cmd_restore(cli, args):
 
 
 def cmd_kill(cli, _):
-    kill_app(cli); print("已结束中国移动 APP。")
+    kill_app(cli); print("已结束目标 APP。")
 
 
 def cmd_launch(cli, _):
-    launch_app(cli); print("已拉起中国移动 APP。")
+    launch_app(cli); print("已拉起目标 APP。")
 
 
 COMMANDS = {

@@ -1,5 +1,5 @@
-# CMCCSwitchTweak — 注入 cn.10086.app 的轻量指纹/会话切换 dylib
-# rootless 构建，GitHub Actions (Linux) 交叉编译，ldid 签名，无需开发者证书
+# SessionSwitchTweak — 注入目标 APP 的轻量指纹/会话切换 dylib
+# rootless 构建，GitHub Actions (macOS) 交叉编译，ldid 签名，无需开发者证书
 
 ARCHS = arm64
 TARGET = iphone:clang:16.5:15.0
@@ -8,10 +8,10 @@ INSTALL_TARGET_PROCESSES = ChinaMobile
 
 include $(THEOS)/makefiles/common.mk
 
-TWEAK_NAME = CMCCSwitchTweak
+TWEAK_NAME = SessionSwitchTweak
 
-CMCCSwitchTweak_FILES = CMCCSwitchTweak.xm
-CMCCSwitchTweak_CFLAGS = -fobjc-arc
-CMCCSwitchTweak_FRAMEWORKS = Foundation UIKit CoreTelephony CoreLocation AdSupport SystemConfiguration Security
+SessionSwitchTweak_FILES = SessionSwitchTweak.xm
+SessionSwitchTweak_CFLAGS = -fobjc-arc
+SessionSwitchTweak_FRAMEWORKS = Foundation UIKit CoreTelephony CoreLocation AdSupport SystemConfiguration Security
 
 include $(THEOS_MAKE_PATH)/tweak.mk

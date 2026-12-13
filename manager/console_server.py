@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-中国移动账号会话 · 本地 Web 控制台（跑在电脑上，浏览器打开，后台经 SSH 操作越狱 iPhone）
+目标 APP 账号会话 · 本地 Web 控制台（跑在电脑上，浏览器打开，后台经 SSH 操作越狱 iPhone）
 启动: python console_server.py  然后访问 http://127.0.0.1:8765
-不向手机安装任何 APP；备份存在手机本机 /var/mobile/CMCC_Switch。
+不向手机安装任何 APP；备份存在手机本机 /var/mobile/Switcher。
 """
 import json, time, html
 from http.server import BaseHTTPRequestHandler, HTTPServer
-import cmcc_switch as m
+import session_switch as m
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -16,7 +16,7 @@ PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>中国移动 账号会话控制台</title>
+<title>账号会话控制台</title>
 <style>
   :root{--bg:#0f1419;--card:#1a222b;--line:#2a3540;--txt:#e6edf3;--sub:#8b98a5;
         --blue:#388bfd;--green:#3fb950;--red:#f85149;--amber:#d29922;}
@@ -53,7 +53,7 @@ PAGE = r"""<!doctype html>
 <body>
 <div class="wrap">
   <header>
-    <div><h1>中国移动 · 账号会话控制台</h1><div class="sub">仅作用于 cn.10086.app ｜ 备份存手机本机 ｜ 不走全局改机</div></div>
+    <div><h1>账号会话控制台</h1><div class="sub">仅作用于目标 APP ｜ 备份存手机本机 ｜ 不走全局改机</div></div>
     <button id="btn-refresh" onclick="load()">刷新</button>
   </header>
 

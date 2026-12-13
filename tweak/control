@@ -1,8 +1,8 @@
-Package: com.kun.cmccswitch
-Name: CMCCSwitchTweak
+Package: com.kun.sessionswitch
+Name: SessionSwitchTweak
 Version: 1.0.0
 Architecture: arm64
-Description: Lightweight session/device-profile switch for cn.10086.app only
+Description: Lightweight session/device-profile switch for the target app
 Maintainer: kun
 Section: Tweaks
-Depends: elykit
+Depends: ellekit
