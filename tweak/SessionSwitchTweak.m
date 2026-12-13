@@ -159,16 +159,16 @@ static void ss_install_c_hooks(void) {
         h = dlopen(paths[i], RTLD_NOW);
         if (h) break;
     }
-    if (!h) { ss_probe("C-hook", "dlopen failed"); return; }
+    if (!h) { ss_probe("C-hook", @"dlopen failed"); return; }
 
     typedef void (*MSHookFunction_t)(void *sym, void *rep, void **orig);
     MSHookFunction_t MSHookFunction = (MSHookFunction_t)dlsym(h, "_MSHookFunction");
-    if (!MSHookFunction) { ss_probe("C-hook", "MSHookFunction missing"); return; }
+    if (!MSHookFunction) { ss_probe("C-hook", @"MSHookFunction missing"); return; }
 
     MSHookFunction((void *)&sysctlbyname, (void *)ss_hook_sysctlbyname,
                    (void **)&orig_sysctlbyname);
     MSHookFunction((void *)&uname, (void *)ss_hook_uname, (void **)&orig_uname);
-    ss_probe("C-hook", "installed sysctlbyname/uname");
+    ss_probe("C-hook", @"installed sysctlbyname/uname");
 }
 
 #pragma mark - UIDevice
