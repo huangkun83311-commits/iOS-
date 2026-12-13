@@ -63,20 +63,22 @@ static void ss_probe(const char *tag, NSString *val) {
     fclose(f);
 }
 
-static void ss_swizzle(Class cls, SEL origSel, SEL newSel) {
+static BOOL ss_swizzle(Class cls, SEL origSel, SEL newSel) {
     Method orig = class_getInstanceMethod(cls, origSel);
-    if (!orig) return;
+    if (!orig) { ss_probe("swizzle-miss", [NSString stringWithUTF8String:sel_getName(origSel)]); return NO; }
     Method newM = class_getInstanceMethod(cls, newSel);
-    if (!newM) return;
+    if (!newM) { ss_probe("swizzle-miss", [NSString stringWithUTF8String:sel_getName(newSel)]); return NO; }
     method_exchangeImplementations(orig, newM);
+    return YES;
 }
 
-static void ss_swizzle_class(Class cls, SEL origSel, SEL newSel) {
+static BOOL ss_swizzle_class(Class cls, SEL origSel, SEL newSel) {
     Method orig = class_getClassMethod(cls, origSel);
-    if (!orig) return;
+    if (!orig) { ss_probe("swizzle-miss", [NSString stringWithUTF8String:sel_getName(origSel)]); return NO; }
     Method newM = class_getClassMethod(cls, newSel);
-    if (!newM) return;
+    if (!newM) { ss_probe("swizzle-miss", [NSString stringWithUTF8String:sel_getName(newSel)]); return NO; }
     method_exchangeImplementations(orig, newM);
+    return YES;
 }
 
 // C 层基线采集：记录底层 sysctl / uname / IORegistry 当前真实返回值，
@@ -126,7 +128,8 @@ static int ss_hook_sysctlbyname(const char *name, void *oldp, size_t *oldlenp,
     if (!oldp || !oldlenp || !name) return rc;
     NSString *m = ss_spoof_machine();
     if (!m.length) return rc;
-    if (strcmp(name, "hw.machine") == 0 || strcmp(name, "hw.model") == 0) {
+    // hw.machine 是对外机型型号；hw.model 为内部代号，画像未配套，保持原值不覆写。
+    if (strcmp(name, "hw.machine") == 0) {
         const char *mv = m.UTF8String;
         size_t ml = strlen(mv);
         size_t n = ml < *oldlenp ? ml : *oldlenp;
@@ -310,7 +313,8 @@ static void ss_init(void) {
     ss_swizzle([UIDevice class], @selector(systemVersion), @selector(ss_systemVersion));
     ss_swizzle([UIDevice class], @selector(name), @selector(ss_name));
     ss_swizzle([ASIdentifierManager class], @selector(advertisingIdentifier), @selector(ss_advertisingIdentifier));
-    ss_swizzle([NSProcessInfo class], @selector(operatingSystemVersionString), @selector(ss_operatingSystemVersionString));
+    BOOL okPVS = ss_swizzle([NSProcessInfo class], @selector(operatingSystemVersionString), @selector(ss_operatingSystemVersionString));
+    ss_probe("swizzle.pvs", okPVS ? @"hit" : @"miss");
     ss_swizzle_class([NSTimeZone class], @selector(defaultTimeZone), @selector(ss_defaultTimeZone));
     ss_swizzle_class([NSTimeZone class], @selector(systemTimeZone), @selector(ss_systemTimeZone));
     ss_swizzle_class([NSLocale class], @selector(currentLocale), @selector(ss_currentLocale));
