@@ -400,6 +400,7 @@ static CFTypeRef ss_hook_ioreg_prop(io_service_t entry, CFStringRef key,
 #endif
 
 static void ss_install_c_hooks(void) {
+    ss_gprobe("c-hook enter");
     // 运行时加载 ElleKit 提供的 substrate 兼容层，编译期不链接，避免 @rpath 解析拒载。
     const char *paths[] = {
         "/var/jb/usr/lib/libsubstrate.dylib",
@@ -411,7 +412,8 @@ static void ss_install_c_hooks(void) {
         h = dlopen(paths[i], RTLD_NOW);
         if (h) break;
     }
-    if (!h) { ss_probe("C-hook", @"dlopen failed"); return; }
+    if (!h) { ss_gprobe("substrate dlopen FAIL"); ss_probe("C-hook", @"dlopen failed"); return; }
+    ss_gprobe("substrate dlopen ok");
 
     typedef void (*MSHookFunction_t)(void *sym, void *rep, void **orig);
     // dlsym 标准名不带前导下划线；同时兼容带下划线与 ElleKit 原生 EK 前缀。
@@ -425,11 +427,13 @@ static void ss_install_c_hooks(void) {
         MSHookFunction = (MSHookFunction_t)dlsym(h, hookNames[i]);
         if (MSHookFunction) { resolved = hookNames[i]; break; }
     }
-    if (!MSHookFunction) { ss_probe("C-hook", @"MSHookFunction missing"); return; }
+    if (!MSHookFunction) { ss_gprobe("MSHookFunction missing"); ss_probe("C-hook", @"MSHookFunction missing"); return; }
+    ss_gprobe([@"MSHookFunction resolved=" stringByAppendingString:[NSString stringWithUTF8String:resolved]].UTF8String);
 
     MSHookFunction((void *)&sysctlbyname, (void *)ss_hook_sysctlbyname,
                    (void **)&orig_sysctlbyname);
     MSHookFunction((void *)&uname, (void *)ss_hook_uname, (void **)&orig_uname);
+    ss_gprobe("sysctl+uname hooked");
 
     // MobileGestalt：解析 _MGCopyAnswer，前 8 字节 branch 跳转到 internal，hook internal。
     void *mg = dlopen("/usr/lib/libMobileGestalt.dylib", RTLD_NOW);
