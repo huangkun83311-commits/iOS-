@@ -72,7 +72,6 @@ static UIColor *cText(void) { return [UIColor colorWithRed:0.11 green:0.11 blue:
 static UIColor *cSub(void) { return [UIColor colorWithRed:0.54 green:0.54 blue:0.56 alpha:1]; }
 static UIColor *cOrange(void) { return [UIColor colorWithRed:1.0 green:0.54 blue:0.0 alpha:1]; }
 static UIColor *cBlue(void) { return [UIColor colorWithRed:0.184 green:0.502 blue:0.929 alpha:1]; }
-static UIColor *cGreen(void) { return [UIColor colorWithRed:0.204 green:0.776 blue:0.349 alpha:1]; }
 
 #pragma mark - 工具视图
 
