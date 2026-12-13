@@ -344,10 +344,7 @@ static CFPropertyListRef ss_mg_internal(CFStringRef property, uint32_t *outTypeC
     NSString *val = ss_mg_value((__bridge NSString *)property);
     static int gcall = 0;
     if (gcall < 20) {
-        const char *k = property ? [(__bridge NSString *)property UTF8String] : "(null)";
-        char b[160];
-        snprintf(b, sizeof(b), "mg key=%s", k ? k : "(null)");
-        ss_gprobe(b);
+        ss_probe("mg-hit", [(__bridge NSString *)property description]);
         gcall++;
     }
     if (val.length) return (__bridge CFStringRef)val;
@@ -401,6 +398,7 @@ static CFTypeRef ss_hook_ioreg_prop(io_service_t entry, CFStringRef key,
 
 static void ss_install_c_hooks(void) {
     ss_gprobe("c-hook enter");
+    ss_probe("c-hook", @"enter");
     // 运行时加载 ElleKit 提供的 substrate 兼容层，编译期不链接，避免 @rpath 解析拒载。
     const char *paths[] = {
         "/var/jb/usr/lib/libsubstrate.dylib",
@@ -414,6 +412,7 @@ static void ss_install_c_hooks(void) {
     }
     if (!h) { ss_gprobe("substrate dlopen FAIL"); ss_probe("C-hook", @"dlopen failed"); return; }
     ss_gprobe("substrate dlopen ok");
+    ss_probe("c-hook", @"substrate ok");
 
     typedef void (*MSHookFunction_t)(void *sym, void *rep, void **orig);
     // dlsym 标准名不带前导下划线；同时兼容带下划线与 ElleKit 原生 EK 前缀。
@@ -429,11 +428,13 @@ static void ss_install_c_hooks(void) {
     }
     if (!MSHookFunction) { ss_gprobe("MSHookFunction missing"); ss_probe("C-hook", @"MSHookFunction missing"); return; }
     ss_gprobe([@"MSHookFunction resolved=" stringByAppendingString:[NSString stringWithUTF8String:resolved]].UTF8String);
+    ss_probe("c-hook", [@"resolved=" stringByAppendingString:[NSString stringWithUTF8String:resolved]]);
 
     MSHookFunction((void *)&sysctlbyname, (void *)ss_hook_sysctlbyname,
                    (void **)&orig_sysctlbyname);
     MSHookFunction((void *)&uname, (void *)ss_hook_uname, (void **)&orig_uname);
     ss_gprobe("sysctl+uname hooked");
+    ss_probe("c-hook", @"sysctl+uname hooked");
 
     // MobileGestalt：解析 _MGCopyAnswer，前 8 字节 branch 跳转到 internal，hook internal。
     void *mg = dlopen("/usr/lib/libMobileGestalt.dylib", RTLD_NOW);
@@ -447,14 +448,18 @@ static void ss_install_c_hooks(void) {
                 void *internal = (void *)(p + ss_follow_branch(p, br));
                 MSHookFunction(internal, (void *)ss_mg_internal, (void **)&orig_mg_internal);
                 ss_gprobe("MGCopyAnswer_internal hooked");
+                ss_probe("c-hook", @"gestalt internal hooked");
             } else {
                 ss_gprobe("Gestalt internal branch not found");
+                ss_probe("c-hook", @"gestalt branch not found");
             }
         } else {
             ss_gprobe("MGCopyAnswer symbol missing");
+            ss_probe("c-hook", @"MGCopyAnswer sym missing");
         }
     } else {
         ss_gprobe("libMobileGestalt dlopen failed");
+        ss_probe("c-hook", @"gestalt dlopen fail");
     }
 
     ss_probe("C-hook", [@"installed via " stringByAppendingString:[NSString stringWithUTF8String:resolved]]);
