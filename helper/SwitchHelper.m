@@ -422,6 +422,7 @@ static NSString *resolveBundleExec(void) {
 
 static void launchApp(void) {
     NSString *exec = resolveBundleExec();
+    helper_log([NSString stringWithFormat:@"launchApp resolveExec=%@", exec ?: @"(nil)"]);
     if (exec.length == 0) {
         // 兜底：解析不到可执行时退回 SpringBoard 启动通道。
         sh([NSString stringWithFormat:@"uiopen --bundleid %@", kBundleId]);
@@ -429,6 +430,7 @@ static void launchApp(void) {
     }
     pid_t pid = fork();
     if (pid < 0) {
+        helper_log("launchApp fork failed");
         sh([NSString stringWithFormat:@"uiopen --bundleid %@", kBundleId]);
         return;
     }
@@ -440,6 +442,10 @@ static void launchApp(void) {
         execl([exec UTF8String], [[exec lastPathComponent] UTF8String], (char *)NULL);
         _exit(127);
     }
+    int status = 0;
+    waitpid(pid, &status, WNOHANG);
+    helper_log([NSString stringWithFormat:@"launchApp child pid=%d exit=%d", pid,
+                WIFEXITED(status) ? WEXITSTATUS(status) : -1]);
 }
 
 static BOOL appRunning(void) {
@@ -449,11 +455,16 @@ static BOOL appRunning(void) {
 
 // 拉起目标进程并等待注入层命令监听就绪（constructor 注入即起监听）。
 static void ensureAppReady(void) {
-    if (!appRunning()) launchApp();
+    BOOL wasRunning = appRunning();
+    if (!wasRunning) launchApp();
     for (int i = 0; i < 10; i++) {
         usleep(500 * 1000);
-        if (appRunning()) return;
+        if (appRunning()) {
+            helper_log([NSString stringWithFormat:@"ensureAppReady running=%d (was=%d)", 1, wasRunning]);
+            return;
+        }
     }
+    helper_log([NSString stringWithFormat:@"ensureAppReady running=0 (was=%d)", wasRunning]);
 }
 
 #pragma mark - 快照操作
