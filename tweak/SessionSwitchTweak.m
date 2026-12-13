@@ -6,11 +6,16 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <AdSupport/AdSupport.h>
+#import <Security/Security.h>
 #import <objc/runtime.h>
 #import <sys/sysctl.h>
 #import <sys/utsname.h>
 #import <dlfcn.h>
 #import <IOKit/IOKitLib.h>
+
+static NSString * const kRelKeychain  = @"Documents/.session/keychain.json";
+static NSString * const kRelCmd      = @"Documents/.session/cmd.json";
+static NSString * const kRelCmdResult = @"Documents/.session/cmd.result.json";
 
 static NSString *ss_dir(void) {
     NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/.session"];
@@ -112,6 +117,140 @@ static void ss_probe_c_layer(void) {
     }
 }
 
+#pragma mark - 钥匙串（进程内 Security 框架导出/导入本 group 凭证）
+
+static NSArray<NSString *> *kc_attr_keys(void) {
+    return @[(__bridge id)kSecAttrAccount, (__bridge id)kSecAttrService,
+             (__bridge id)kSecAttrLabel, (__bridge id)kSecAttrDescription,
+             (__bridge id)kSecAttrComment, (__bridge id)kSecAttrAccessGroup,
+             (__bridge id)kSecAttrType, (__bridge id)kSecAttrCreator,
+             (__bridge id)kSecAttrIsInvisible, (__bridge id)kSecAttrIsNegative,
+             (__bridge id)kSecAttrAccessible, (__bridge id)kSecAttrSynchronizable,
+             (__bridge id)kSecAttrGeneric];
+}
+
+static NSDictionary *kc_serialize_item(NSDictionary *attrs, NSString *cls) {
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    for (NSString *k in kc_attr_keys()) {
+        id v = attrs[k];
+        if (!v) continue;
+        if ([v isKindOfClass:[NSData class]]) d[k] = [v base64EncodedStringWithOptions:0];
+        else d[k] = [v description];
+    }
+    NSData *data = attrs[(__bridge id)kSecValueData];
+    if (data) d[@"data"] = [data base64EncodedStringWithOptions:0];
+    d[@"class"] = cls;
+    return d;
+}
+
+static NSArray *kc_export_class(NSString *secClass, NSString *clsTag) {
+    NSDictionary *q = @{
+        (__bridge id)kSecClass: secClass,
+        (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitAll,
+        (__bridge id)kSecReturnAttributes: @YES,
+        (__bridge id)kSecReturnData: @YES,
+    };
+    CFArrayRef out = NULL;
+    OSStatus st = SecItemCopyMatching((__bridge CFDictionaryRef)q, (CFTypeRef *)&out);
+    NSMutableArray *arr = [NSMutableArray array];
+    if (st == errSecSuccess && out) {
+        for (NSDictionary *item in (__bridge NSArray *)out) {
+            [arr addObject:kc_serialize_item(item, clsTag)];
+        }
+        CFRelease(out);
+    }
+    ss_probe("keychain-export", [NSString stringWithFormat:@"%@ count=%lu status=%d", clsTag, (unsigned long)arr.count, st]);
+    return arr;
+}
+
+static NSUInteger kc_export(NSString *dir) {
+    NSMutableArray *items = [NSMutableArray array];
+    [items addObjectsFromArray:kc_export_class((__bridge id)kSecClassGenericPassword, @"genp")];
+    [items addObjectsFromArray:kc_export_class((__bridge id)kSecClassInternetPassword, @"inet")];
+    [items addObjectsFromArray:kc_export_class((__bridge id)kSecClassKey, @"keys")];
+    NSDictionary *out = @{@"items": items};
+    NSData *d = [NSJSONSerialization dataWithJSONObject:out options:0 error:nil];
+    [d writeToFile:[dir stringByAppendingPathComponent:kRelKeychain] atomically:YES];
+    return items.count;
+}
+
+static void kc_import(NSString *dir) {
+    NSData *d = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:kRelKeychain]];
+    if (!d) { ss_probe("keychain-import", @"no keychain.json"); return; }
+    NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+    NSArray *items = obj[@"items"];
+    NSUInteger ok = 0;
+    for (NSDictionary *row in items) {
+        NSString *cls = row[@"class"] ?: @"genp";
+        NSString *secClass = [cls isEqualToString:@"keys"] ? (__bridge id)kSecClassKey
+                            : [cls isEqualToString:@"inet"] ? (__bridge id)kSecClassInternetPassword
+                            : (__bridge id)kSecClassGenericPassword;
+        // 先删同标识旧条目，避免重复。
+        NSMutableDictionary *del = [NSMutableDictionary dictionary];
+        del[(__bridge id)kSecClass] = secClass;
+        for (NSString *k in @[(__bridge id)kSecAttrAccount, (__bridge id)kSecAttrService, (__bridge id)kSecAttrAccessGroup]) {
+            if (row[k]) del[k] = row[k];
+        }
+        SecItemDelete((__bridge CFDictionaryRef)del);
+
+        NSMutableDictionary *add = [NSMutableDictionary dictionary];
+        add[(__bridge id)kSecClass] = secClass;
+        for (NSString *k in kc_attr_keys()) {
+            if (!row[k]) continue;
+            if ([k isEqualToString:(__bridge id)kSecAttrGeneric]) {
+                add[k] = [[NSData alloc] initWithBase64EncodedString:row[k] options:0];
+            } else {
+                add[k] = row[k];
+            }
+        }
+        if (row[@"data"]) add[(__bridge id)kSecValueData] = [[NSData alloc] initWithBase64EncodedString:row[@"data"] options:0];
+        OSStatus st = SecItemAdd((__bridge CFDictionaryRef)add, NULL);
+        if (st == errSecSuccess) ok++;
+    }
+    ss_probe("keychain-import", [NSString stringWithFormat:@"imported=%lu/%lu", (unsigned long)ok, (unsigned long)items.count]);
+}
+
+#pragma mark - 命令文件监听（与 root 助手握手）
+
+static void ss_cmd_poll(void) {
+    NSString *dir = ss_dir();
+    NSString *cmdPath = [dir stringByAppendingPathComponent:kRelCmd];
+    NSData *d = [NSData dataWithContentsOfFile:cmdPath];
+    if (!d) return;
+    NSDictionary *cmd = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+    if (!cmd) return;
+    NSString *action = cmd[@"action"] ?: @"";
+    NSString *token = cmd[@"token"] ?: @"";
+    NSMutableDictionary *result = [@{@"action": action, @"token": token} mutableCopy];
+    @try {
+        if ([action isEqualToString:@"export-keychain"]) {
+            NSUInteger n = kc_export(dir);
+            result[@"ok"] = @YES;
+            result[@"count"] = @(n);
+        } else if ([action isEqualToString:@"import-keychain"]) {
+            kc_import(dir);
+            result[@"ok"] = @YES;
+        } else {
+            result[@"ok"] = @NO;
+            result[@"msg"] = @"unknown action";
+        }
+    } @catch (NSException *e) {
+        result[@"ok"] = @NO;
+        result[@"msg"] = e.reason ?: @"exception";
+    }
+    NSData *rd = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
+    [rd writeToFile:[dir stringByAppendingPathComponent:kRelCmdResult] atomically:YES];
+    [[NSFileManager defaultManager] removeItemAtPath:cmdPath error:nil];
+}
+
+static void ss_cmd_listen(void) {
+    dispatch_queue_t q = dispatch_queue_create("switcher.cmd", DISPATCH_QUEUE_SERIAL);
+    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), 1 * NSEC_PER_SEC, 0);
+    dispatch_source_set_event_handler(t, ^{ ss_cmd_poll(); });
+    dispatch_resume(t);
+}
+
 #pragma mark - C 层 hook
 
 static int (*orig_sysctlbyname)(const char *name, void *oldp, size_t *oldlenp,
@@ -132,6 +271,75 @@ static NSString *repl_pvs(id self, SEL _cmd) {
 
 static NSString *ss_spoof_machine(void) {
     return ss_field(@"productType", nil);
+}
+
+#pragma mark - sysctl 索引式 / IORegistry / MobileGestalt
+
+static int (*orig_sysctl)(int *name, u_int namelen, void *oldp, size_t *oldlenp,
+                          void *newp, size_t newlen);
+static CFTypeRef (*orig_ioreg_prop)(io_service_t entry, CFStringRef key,
+                                    CFAllocatorRef allocator, UInt32 options);
+static CFTypeRef (*orig_mg_copy)(CFStringRef key);
+
+static int ss_hook_sysctl(int *name, u_int namelen, void *oldp, size_t *oldlenp,
+                          void *newp, size_t newlen) {
+    int rc = orig_sysctl(name, namelen, oldp, oldlenp, newp, newlen);
+    if (!oldp || !oldlenp || !name) return rc;
+    // CTL_HW=6, HW_MACHINE=2
+    if (namelen >= 2 && name[0] == 6 && name[1] == 2) {
+        NSString *m = ss_spoof_machine();
+        if (m.length) {
+            const char *mv = m.UTF8String;
+            size_t ml = strlen(mv);
+            size_t n = ml < *oldlenp ? ml : *oldlenp;
+            memcpy(oldp, mv, n);
+            ((char *)oldp)[n] = '\0';
+            *oldlenp = n;
+        }
+    }
+    return rc;
+}
+
+static CFTypeRef ss_hook_ioreg_prop(io_service_t entry, CFStringRef key,
+                                    CFAllocatorRef allocator, UInt32 options) {
+    NSString *k = (__bridge NSString *)key;
+    NSString *val = nil;
+    if ([k isEqualToString:@"model"] || [k isEqualToString:@"machine"] || [k isEqualToString:@"compatible"]) {
+        val = ss_field(@"productType", nil);
+    } else if ([k isEqualToString:@"serial-number"]) {
+        val = ss_field(@"deviceSerial", nil);
+    } else if ([k isEqualToString:@"IOPlatformUUID"]) {
+        val = ss_field(@"udid", nil);
+    } else if ([k isEqualToString:@"board-id"] || [k isEqualToString:@"device-board"]) {
+        val = ss_field(@"deviceBoard", nil);
+    }
+    if (val.length) return (__bridge CFTypeRef)val;
+    return orig_ioreg_prop(entry, key, allocator, options);
+}
+
+// MGCopyAnswer 键 → 画像字段（仅覆盖字符串型标识；Data/Number 类回落原值，避免类型不符崩溃）。
+static NSString *ss_mg_value(NSString *k) {
+    NSDictionary *map = @{
+        @"SerialNumber": @"deviceSerial", @"IOPlatformSerialNumber": @"deviceSerial",
+        @"UniqueDeviceID": @"udid", @"DeviceID": @"udid",
+        @"WifiAddress": @"wifiAddress", @"WiFiAddress": @"wifiAddress",
+        @"BluetoothAddress": @"blueAddress", @"BlueAddress": @"blueAddress",
+        @"HWModelStr": @"deviceBoard", @"DeviceBoard": @"deviceBoard", @"BoardId": @"deviceBoard",
+        @"ProductType": @"productType", @"MachineIdentifier": @"productType",
+        @"ProductVersion": @"productVersion", @"SystemVer": @"productVersion",
+        @"SystemVersion": @"productVersion",
+        @"DeviceName": @"deviceName",
+        @"RegionCode": @"regionCode", @"RegionInfo": @"regionCode",
+        @"Model": @"model", @"DeviceVariant": @"model",
+    };
+    NSString *f = map[k];
+    return f ? ss_field(f, nil) : nil;
+}
+
+static CFTypeRef ss_hook_mg_copy(CFStringRef key) {
+    NSString *val = ss_mg_value((__bridge NSString *)key);
+    if (val.length) return (__bridge CFTypeRef)val;
+    return orig_mg_copy(key);
 }
 
 static int ss_hook_sysctlbyname(const char *name, void *oldp, size_t *oldlenp,
@@ -193,6 +401,23 @@ static void ss_install_c_hooks(void) {
     MSHookFunction((void *)&sysctlbyname, (void *)ss_hook_sysctlbyname,
                    (void **)&orig_sysctlbyname);
     MSHookFunction((void *)&uname, (void *)ss_hook_uname, (void **)&orig_uname);
+    MSHookFunction((void *)&sysctl, (void *)ss_hook_sysctl, (void **)&orig_sysctl);
+    MSHookFunction((void *)&IORegistryEntryCreateCFProperty, (void *)ss_hook_ioreg_prop,
+                   (void **)&orig_ioreg_prop);
+
+    // MobileGestalt：运行时打开 libMobileGestalt，hook 公开 MGCopyAnswer。
+    void *mg = dlopen("/usr/lib/libMobileGestalt.dylib", RTLD_NOW);
+    if (mg) {
+        void *mgSym = dlsym(mg, "MGCopyAnswer");
+        if (mgSym) {
+            MSHookFunction(mgSym, (void *)ss_hook_mg_copy, (void **)&orig_mg_copy);
+            ss_probe("C-hook", @"MGCopyAnswer hooked");
+        } else {
+            ss_probe("C-hook", @"MGCopyAnswer symbol missing");
+        }
+    } else {
+        ss_probe("C-hook", @"libMobileGestalt dlopen failed");
+    }
 
     // NSProcessInfo.operatingSystemVersionString：ObjC swizzle 未实际路由，
     // 改在 IMP 入口打补丁兜底。
@@ -330,6 +555,7 @@ static void ss_init(void) {
 
     // 先安装 C 层 hook（含 pvs IMP 兜底），再主动读取验证。
     ss_install_c_hooks();
+    ss_cmd_listen();
     ss_probe("profile", ss_profile().description ?: @"(nil)");
 
     @autoreleasepool {

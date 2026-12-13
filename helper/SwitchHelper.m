@@ -22,10 +22,22 @@ static NSString * const kProfileDir = @"/var/mobile/Switcher/profiles";
 static NSString * const kStagingDir = @"/var/mobile/Switcher/.staging";
 static NSString * const kActiveDir  = @"/var/mobile/Switcher/active";
 static NSString * const kRelProfile = @"Documents/.session/profile.json";
+static NSString * const kRelKeychain = @"Documents/.session/keychain.json";
+static NSString * const kRelCmd     = @"Documents/.session/cmd.json";
+static NSString * const kRelCmdResult = @"Documents/.session/cmd.result.json";
 static NSString * const kRegistry   = @"/var/mobile/Switcher/registry.json";
 static NSString * const kSockPath   = @"/var/mobile/Switcher/helper.sock";
 static const int kMobileUid = 501;
 static const int kMobileGid = 501;
+
+// 目标 APP 关联的 App Group 共享容器标识（metadata MCMMetadataIdentifier）。
+static NSArray<NSString *> *GROUP_IDS(void) {
+    return @[
+        @"group.cmgreenpoint.sharedDefaultsNew",
+        @"group.cn.10086.app.Clip",
+        @"group.cn.10086.app.ScreenShareExtension",
+    ];
+}
 
 // 纳入快照的容器相对路径（会话 / 偏好 / 凭证 / 本地库）
 static NSArray<NSString *> *INCLUDE(void) {
@@ -100,6 +112,36 @@ static BOOL looksLikePhone(NSString *s) {
     if (s.length != 11) return NO;
     NSCharacterSet *digits = [NSCharacterSet decimalDigitCharacterSet];
     return [s rangeOfCharacterFromSet:digits.invertedSet].location == NSNotFound && [s hasPrefix:@"1"];
+}
+
+// 按 metadata 标识解析目标 APP 的 App Group 共享容器目录（UUID 随重装可能变化，故动态匹配）。
+static NSArray<NSString *> *resolveGroupDirs(void) {
+    NSMutableArray *out = [NSMutableArray array];
+    NSString *base = @"/var/mobile/Containers/Shared/AppGroup";
+    for (NSString *g in GROUP_IDS()) {
+        NSString *m = sh_out([NSString stringWithFormat:
+            @"grep -l '%@' %@/*/.com.apple.mobile_container_manager.metadata.plist 2>/dev/null", g, base]);
+        for (NSString *line in [m componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+            NSString *t = [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (t.length) {
+                NSString *dir = [t stringByDeletingLastPathComponent];
+                if (![out containsObject:dir]) [out addObject:dir];
+            }
+        }
+    }
+    return out;
+}
+
+// 清空共享容器内的会话/缓存内容，但保留目录与 metadata.plist 本身。
+static void wipeGroupContents(NSString *dir) {
+    if (!dir.length) return;
+    NSArray *keep = @[@".com.apple.mobile_container_manager.metadata.plist"];
+    NSString *list = sh_out([NSString stringWithFormat:@"ls -1A '%@'", dir]);
+    for (NSString *name in [list componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+        NSString *t = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (!t.length || [keep containsObject:t]) continue;
+        sh([NSString stringWithFormat:@"rm -rf '%@/%@'", dir, t]);
+    }
 }
 
 static NSData *sh_raw(NSString *cmd) {
@@ -185,6 +227,125 @@ static void writeProfileJSON(NSString *dir, NSDictionary *profile) {
     sh([NSString stringWithFormat:@"chown -R %d:%d '%@/Documents/.session'", kMobileUid, kMobileGid, dir]);
 }
 
+#pragma mark - 画像确定性派生
+
+static uint32_t g_pseed = 0;
+static void pseed_with(NSString *s) {
+    uint32_t h = 5381;
+    const char *c = s.UTF8String;
+    if (c) while (*c) { h = ((h << 5) + h) ^ (uint8_t)*c++; }
+    g_pseed = h ?: 1;
+}
+static uint32_t prnd(void) { g_pseed = g_pseed * 1103515245u + 12345u; return g_pseed & 0x7fffffff; }
+static uint32_t prnd_n(uint32_t n) { return n ? prnd() % n : 0; }
+
+static NSString *p_randUUID(void) {
+    u_int8_t b[16];
+    for (int i = 0; i < 16; i++) b[i] = (u_int8_t)(prnd() & 0xff);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    return [[[NSUUID alloc] initWithUUIDBytes:b] UUIDString].lowercaseString;
+}
+static NSString *p_randHex(int bytes) {
+    NSMutableString *s = [NSMutableString string];
+    for (int i = 0; i < bytes; i++) [s appendFormat:@"%02x", prnd() & 0xff];
+    return s;
+}
+static NSString *p_randSerial(void) {
+    const char *ch = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    NSMutableString *s = [NSMutableString string];
+    for (int i = 0; i < 12; i++) [s appendFormat:@"%c", ch[prnd_n(34)]];
+    return s;
+}
+static NSString *p_randMac(void) {
+    return [NSString stringWithFormat:@"02:%02x:%02x:%02x:%02x:%02x",
+            prnd()&0xff, prnd()&0xff, prnd()&0xff, prnd()&0xff, prnd()&0xff];
+}
+
+// 机型池：productType / model / board / 屏幕 / 内存 / 前后摄（画像自洽即可）。
+static NSArray<NSDictionary *> *DEVICE_POOL(void) {
+    return @[
+        @{@"productType":@"iPhone15,2", @"model":@"iPhone 15", @"deviceBoard":@"D37AP",
+          @"screen":@"2556x1179", @"screenSize":@"6.1", @"screenPPI":@"460", @"memoryGB":@6,
+          @"backCamera":@"4800万主摄+超广角", @"frontCamera":@"1200万前置"},
+        @{@"productType":@"iPhone15,3", @"model":@"iPhone 15 Pro", @"deviceBoard":@"D83AP",
+          @"screen":@"2556x1179", @"screenSize":@"6.1", @"screenPPI":@"460", @"memoryGB":@8,
+          @"backCamera":@"4800万三摄", @"frontCamera":@"1200万前置"},
+        @{@"productType":@"iPhone16,1", @"model":@"iPhone 16", @"deviceBoard":@"D53AP",
+          @"screen":@"2622x1206", @"screenSize":@"6.3", @"screenPPI":@"460", @"memoryGB":@8,
+          @"backCamera":@"4800万双摄", @"frontCamera":@"1200万前置"},
+        @{@"productType":@"iPhone16,2", @"model":@"iPhone 16 Pro", @"deviceBoard":@"D93AP",
+          @"screen":@"2622x1206", @"screenSize":@"6.3", @"screenPPI":@"460", @"memoryGB":@8,
+          @"backCamera":@"4800万三摄", @"frontCamera":@"1200万前置"},
+        @{@"productType":@"iPhone14,2", @"model":@"iPhone 14", @"deviceBoard":@"D22AP",
+          @"screen":@"2532x1170", @"screenSize":@"6.1", @"screenPPI":@"460", @"memoryGB":@6,
+          @"backCamera":@"4800万双摄", @"frontCamera":@"1200万前置"},
+    ];
+}
+static NSArray<NSString *> *OS_POOL(void) { return @[@"17.4", @"17.5.1", @"18.0", @"18.1", @"18.2", @"18.3", @"18.4"]; }
+static NSArray<NSDictionary *> *CARRIER_POOL(void) {
+    return @[
+        @{@"carrier":@"中国移动", @"carrierISO":@"cn", @"carrierMCC":@"460", @"carrierMNC":@"00"},
+        @{@"carrier":@"中国联通", @"carrierISO":@"cn", @"carrierMCC":@"460", @"carrierMNC":@"01"},
+        @{@"carrier":@"中国电信", @"carrierISO":@"cn", @"carrierMCC":@"460", @"carrierMNC":@"03"},
+    ];
+}
+
+// 补齐画像缺失字段；已有值保留不覆盖。种子取账号（缺失用固定值），保证同号派生一致。
+static NSDictionary *ensureProfile(NSString *dir, NSString *account) {
+    NSMutableDictionary *prof = [readProfileJSON(dir) mutableCopy] ?: [NSMutableDictionary dictionary];
+    pseed_with(account.length ? account : @"switcher-default");
+
+    NSDictionary *dev = DEVICE_POOL()[prnd_n((uint32_t)DEVICE_POOL().count)];
+    NSDictionary *car = CARRIER_POOL()[prnd_n((uint32_t)CARRIER_POOL().count)];
+    NSArray *osv = OS_POOL();
+    NSArray *disk = @[@128, @256, @512, @1024];
+    NSArray *ssidPre = @[@"TP-LINK_", @"ChinaNet-", @"CMCC-", @"CU_", @"HUAWEI-", @"HONOR-"];
+
+    void (^fill)(NSString *, id) = ^(NSString *k, id v) {
+        if (!prof[k] || [prof[k] description].length == 0) prof[k] = v;
+    };
+
+    fill(@"idfv", p_randUUID());
+    fill(@"idfa", p_randUUID());
+    fill(@"udid", p_randHex(20));
+    fill(@"deviceSerial", p_randSerial());
+    fill(@"deviceBoard", dev[@"deviceBoard"]);
+    fill(@"productType", dev[@"productType"]);
+    fill(@"model", dev[@"model"]);
+    fill(@"screen", dev[@"screen"]);
+    fill(@"screenSize", dev[@"screenSize"]);
+    fill(@"screenPPI", dev[@"screenPPI"]);
+    fill(@"memoryGB", dev[@"memoryGB"]);
+    fill(@"backCamera", dev[@"backCamera"]);
+    fill(@"frontCamera", dev[@"frontCamera"]);
+    fill(@"productVersion", osv[prnd_n((uint32_t)osv.count)]);
+    fill(@"deviceName", [@"iPhone-" stringByAppendingString:p_randHex(3)]);
+    fill(@"wifiAddress", p_randMac());
+    fill(@"blueAddress", p_randMac());
+    fill(@"bluetoothName", [@"tX" stringByAppendingString:p_randHex(3)]);
+    fill(@"regionCode", @"CN");
+    fill(@"language", @"zh-Hans");
+    fill(@"localeIdentifier", @"zh_CN");
+    fill(@"timezone", @"Asia/Shanghai");
+    fill(@"carrier", car[@"carrier"]);
+    fill(@"carrierISO", car[@"carrierISO"]);
+    fill(@"carrierMCC", car[@"carrierMCC"]);
+    fill(@"carrierMNC", car[@"carrierMNC"]);
+    fill(@"bssid", p_randMac());
+    fill(@"ssid", [ssidPre[prnd_n((uint32_t)ssidPre.count)] stringByAppendingString:p_randHex(3)]);
+    fill(@"diskGB", disk[prnd_n((uint32_t)disk.count)]);
+    fill(@"batteryLevel", [NSNumber numberWithDouble:0.25 + (prnd() % 700) / 1000.0]);
+    fill(@"brightness", [NSNumber numberWithDouble:0.20 + (prnd() % 700) / 1000.0]);
+    fill(@"uptime", [NSNumber numberWithUnsignedInteger:86400 + prnd_n(7776000 - 86400)]);
+    fill(@"latitude", @31.230416);
+    fill(@"longitude", @121.473701);
+    fill(@"locationName", @"上海·人民广场");
+
+    writeProfileJSON(dir, prof);
+    return prof;
+}
+
 #pragma mark - 注册表
 
 static NSMutableDictionary *loadRegistry(void) {
@@ -202,6 +363,37 @@ static void saveRegistry(NSDictionary *reg) {
 }
 
 #pragma mark - 进程控制
+
+// 与目标进程内注入层的命令文件握手：写 cmd.json，轮询匹配 token 的 result.json。
+static NSDictionary *readCmdResult(NSString *dir) {
+    NSData *d = sh_raw([NSString stringWithFormat:@"cat '%@'", [dir stringByAppendingPathComponent:kRelCmdResult]]);
+    if (!d) return nil;
+    NSError *err = nil;
+    id o = [NSJSONSerialization JSONObjectWithData:d options:0 error:&err];
+    return [o isKindOfClass:[NSDictionary class]] ? o : nil;
+}
+
+static NSDictionary *helper_dispatch(NSString *dir, NSString *action) {
+    NSString *sessionDir = [dir stringByAppendingPathComponent:@"Documents/.session"];
+    sh([NSString stringWithFormat:@"mkdir -p '%@'", sessionDir]);
+    NSString *token = [[NSUUID UUID] UUIDString];
+    NSDictionary *cmd = @{@"action": action, @"token": token};
+    NSData *cmdData = [NSJSONSerialization dataWithJSONObject:cmd options:0 error:nil];
+    NSString *b64 = [cmdData base64EncodedStringWithOptions:0];
+    NSString *cmdPath = [dir stringByAppendingPathComponent:kRelCmd];
+    NSString *resPath = [dir stringByAppendingPathComponent:kRelCmdResult];
+    sh([NSString stringWithFormat:@"echo '%@' | base64 -d > '%@'", b64, cmdPath]);
+    sh([NSString stringWithFormat:@"rm -f '%@'", resPath]);
+
+    NSDictionary *result = nil;
+    for (int i = 0; i < 24; i++) {  // 最多约 12 秒
+        usleep(500 * 1000);
+        NSDictionary *r = readCmdResult(dir);
+        if (r && [r[@"token"] isEqualToString:token]) { result = r; break; }
+    }
+    sh([NSString stringWithFormat:@"rm -f '%@' '%@'", cmdPath, resPath]);
+    return result;
+}
 
 static void killApp(void) {
     sh([NSString stringWithFormat:@"killall %@ 2>/dev/null", kExecName]);
@@ -248,6 +440,14 @@ static NSDictionary *cmdBackup(NSString *name) {
         return @{@"ok": @NO, @"msg": @"备份名只能用字母/数字/_/-"};
     }
 
+    // 先补齐/固定画像（已有值保留），随容器一起打包；钥匙串由注入层在进程内导出。
+    NSDictionary *profile = ensureProfile(dir, acc[@"account"] ?: @"");
+
+    // 进程仍在运行时，通知注入层把本 group 凭证导出到 .session/keychain.json。
+    NSDictionary *kcExp = helper_dispatch(dir, @"export-keychain");
+    if (kcExp) helper_log([NSString stringWithFormat:@"backup keychain export ok=%@ count=%@",
+                           kcExp[@"ok"] ?: @"?", kcExp[@"count"] ?: @"?"]);
+
     killApp();
     NSString *staging = [kStagingDir stringByAppendingPathComponent:name];
     NSString *pdir = [kProfileDir stringByAppendingPathComponent:name];
@@ -267,13 +467,27 @@ static NSDictionary *cmdBackup(NSString *name) {
         return @{@"ok": @NO, @"msg": @"归档校验失败"};
     }
 
-    NSDictionary *profile = readProfileJSON(dir);
+    // App Group 共享容器整目录打包（若存在）。
+    NSArray *groupDirs = resolveGroupDirs();
+    if (groupDirs.count) {
+        NSMutableArray *uuids = [NSMutableArray array];
+        for (NSString *d in groupDirs) [uuids addObject:d.lastPathComponent];
+        NSString *gTar = [staging stringByAppendingPathComponent:@"groups.tar"];
+        NSString *parent = [groupDirs.firstObject stringByDeletingLastPathComponent];
+        NSString *grel = [uuids componentsJoinedByString:@" "];
+        if (sh([NSString stringWithFormat:@"tar -cpf '%@' -C '%@' %@", gTar, parent, grel]) != 0) {
+            sh([NSString stringWithFormat:@"rm -rf '%@'", staging]);
+            return @{@"ok": @NO, @"msg": @"共享容器打包失败"};
+        }
+    }
+
     NSMutableDictionary *meta = [@{
         @"name": name,
         @"phone": acc[@"account"] ?: @"",
         @"masked": acc[@"masked"] ?: @"",
         @"loggedIn": acc[@"loggedIn"] ?: @NO,
         @"created": timestampName(),
+        @"groups": groupDirs,
     } mutableCopy];
     if (profile.count) meta[@"profile"] = profile;
     NSData *metaData = [NSJSONSerialization dataWithJSONObject:meta options:0 error:nil];
@@ -317,10 +531,28 @@ static NSDictionary *cmdRestore(NSString *name) {
     if (sh([NSString stringWithFormat:@"tar -xpf '%@' -C '%@'", tar, dir]) != 0) {
         return @{@"ok": @NO, @"msg": @"还原失败"};
     }
+
+    // 还原 App Group 共享容器：清掉现存内容后解 groups.tar。
+    NSString *gTar = [kProfileDir stringByAppendingPathComponent:
+                     [name stringByAppendingPathComponent:@"groups.tar"]];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if ([fm fileExistsAtPath:gTar]) {
+        for (NSString *gd in resolveGroupDirs()) wipeGroupContents(gd);
+        if (sh([NSString stringWithFormat:@"tar -xpf '%@' -C /var/mobile/Containers/Shared/AppGroup", gTar]) != 0) {
+            return @{@"ok": @NO, @"msg": @"共享容器还原失败"};
+        }
+    }
+
     sh([NSString stringWithFormat:@"chown -R %d:%d '%@'", kMobileUid, kMobileGid, dir]);
     NSDictionary *profile = prof[@"profile"];
     if ([profile isKindOfClass:[NSDictionary class]]) writeProfileJSON(dir, profile);
     launchApp();
+
+    // 通知注入层在目标进程内导入钥匙串（SecItem 导回本 group 凭证）。
+    NSDictionary *kc = helper_dispatch(dir, @"import-keychain");
+    if (kc && ![kc[@"ok"] boolValue]) {
+        helper_log([NSString stringWithFormat:@"restore keychain import: %@", kc[@"msg"] ?: @""]);
+    }
 
     NSDictionary *acc = readAccount(dir);
     NSMutableDictionary *resp = [@{@"ok": @YES,
