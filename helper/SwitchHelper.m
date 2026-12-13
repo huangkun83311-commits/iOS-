@@ -100,24 +100,34 @@ static BOOL looksLikePhone(NSString *s) {
     return [s rangeOfCharacterFromSet:digits.invertedSet].location == NSNotFound && [s hasPrefix:@"1"];
 }
 
-static NSData *readRaw(NSString *path, NSString **diag) {
-    int fd = open([path UTF8String], O_RDONLY);
-    if (fd < 0) {
-        if (diag) *diag = [NSString stringWithFormat:@"open_fail_errno=%d", errno];
-        return nil;
+static NSData *sh_raw(NSString *cmd) {
+    int pipefd[2];
+    if (pipe(pipefd) != 0) return nil;
+    pid_t pid = fork();
+    if (pid < 0) { close(pipefd[0]); close(pipefd[1]); return nil; }
+    if (pid == 0) {
+        close(pipefd[0]);
+        dup2(pipefd[1], STDOUT_FILENO);
+        close(pipefd[1]);
+        execl("/var/jb/usr/bin/sh", "sh", "-c", [cmd UTF8String], (char *)NULL);
+        _exit(127);
     }
+    close(pipefd[1]);
     NSMutableData *d = [NSMutableData data];
     char buf[4096];
     ssize_t n;
-    while ((n = read(fd, buf, sizeof(buf))) > 0) [d appendBytes:buf length:n];
-    close(fd);
-    if (diag) *diag = [NSString stringWithFormat:@"bytes=%lu", (unsigned long)d.length];
+    while ((n = read(pipefd[0], buf, sizeof(buf))) > 0) [d appendBytes:buf length:n];
+    close(pipefd[0]);
+    waitpid(pid, NULL, 0);
     return d.length ? d : nil;
 }
 
 static NSDictionary *readPlistFile(NSString *path, NSString **diag) {
-    NSData *d = readRaw(path, diag);
-    if (!d) return nil;
+    // 文件访问由 shell 子进程完成：主进程受 EPERM 限制打不开其它容器，
+    // 子进程可正常读取，主进程只在内存里解析 plist。
+    NSData *d = sh_raw([NSString stringWithFormat:@"cat '%@'", path]);
+    if (!d) { if (diag) *diag = @"cat_nil"; return nil; }
+    if (diag) *diag = [NSString stringWithFormat:@"bytes=%lu", (unsigned long)d.length];
     NSError *err = nil;
     id o = [NSPropertyListSerialization propertyListWithData:d options:NSPropertyListImmutable format:NULL error:&err];
     return [o isKindOfClass:[NSDictionary class]] ? o : nil;
