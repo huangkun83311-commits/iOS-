@@ -6,9 +6,12 @@
 #import <Foundation/Foundation.h>
 #import <sys/socket.h>
 #import <sys/un.h>
+#import <sys/wait.h>
+#import <sys/stat.h>
 #import <unistd.h>
 #import <stdlib.h>
 #import <string.h>
+#import <fcntl.h>
 
 static NSString * const kBundleId   = @"cn.10086.app";
 static NSString * const kExecName   = @"ChinaMobile";
@@ -42,20 +45,37 @@ static NSArray<NSString *> *WIPE_EXTRA(void) {
 #pragma mark - shell
 
 static int sh(NSString *cmd) {
-    return system([cmd UTF8String]);
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        execl("/bin/sh", "sh", "-c", [cmd UTF8String], (char *)NULL);
+        _exit(127);
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
 static NSString *sh_out(NSString *cmd) {
-    FILE *f = popen([cmd UTF8String], "r");
-    if (!f) return @"";
-    NSMutableString *s = [NSMutableString string];
-    char buf[1024];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
-        [s appendString:[[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding]];
+    int pipefd[2];
+    if (pipe(pipefd) != 0) return @"";
+    pid_t pid = fork();
+    if (pid < 0) { close(pipefd[0]); close(pipefd[1]); return @""; }
+    if (pid == 0) {
+        close(pipefd[0]);
+        dup2(pipefd[1], STDOUT_FILENO);
+        close(pipefd[1]);
+        execl("/bin/sh", "sh", "-c", [cmd UTF8String], (char *)NULL);
+        _exit(127);
     }
-    pclose(f);
-    return s;
+    close(pipefd[1]);
+    NSMutableData *d = [NSMutableData data];
+    char buf[1024];
+    ssize_t n;
+    while ((n = read(pipefd[0], buf, sizeof(buf))) > 0) [d appendBytes:buf length:n];
+    close(pipefd[0]);
+    waitpid(pid, NULL, 0);
+    return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
 }
 
 #pragma mark - 容器 / 账号
