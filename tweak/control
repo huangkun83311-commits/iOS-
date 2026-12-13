@@ -1,0 +1,8 @@
+Package: com.kun.cmccswitch
+Name: CMCCSwitchTweak
+Version: 1.0.0
+Architecture: arm64
+Description: Lightweight session/device-profile switch for cn.10086.app only
+Maintainer: kun
+Section: Tweaks
+Depends: elykit

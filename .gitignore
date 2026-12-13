@@ -1,0 +1,12 @@
+# 一次性探测脚本与本地副本（含钥匙串/会话数据，不入库）
+scratch_probes/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# macOS / 编辑器
+.DS_Store
+.idea/
+.vscode/

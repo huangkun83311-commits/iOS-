@@ -1,0 +1,32 @@
+name: Build Tweak
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Theos
+        uses: Randomblock1/theos-action@v1
+        with:
+          theos-dir: theos
+          theos-sdks-branch: master
+
+      - name: Build rootless deb
+        working-directory: tweak
+        env:
+          THEOS: ${{ github.workspace }}/theos
+          THEOS_PACKAGE_SCHEME: rootless
+          TARGET_CODESIGN: ldid
+        run: make package ROOTLESS=1
+
+      - name: Upload deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cmccswitch-deb
+          path: tweak/packages/*.deb
