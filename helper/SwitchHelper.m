@@ -15,6 +15,7 @@
 
 static NSString * const kBundleId   = @"cn.10086.app";
 static NSString * const kExecName   = @"ChinaMobile";
+static void helper_log(NSString *msg);
 static NSString * const kSwitchRoot = @"/var/mobile/Switcher";
 static NSString * const kProfileDir = @"/var/mobile/Switcher/profiles";
 static NSString * const kStagingDir = @"/var/mobile/Switcher/.staging";
@@ -98,6 +99,14 @@ static BOOL looksLikePhone(NSString *s) {
     return [s rangeOfCharacterFromSet:digits.invertedSet].location == NSNotFound && [s hasPrefix:@"1"];
 }
 
+static NSDictionary *readPlistFile(NSString *path) {
+    NSData *d = [NSData dataWithContentsOfFile:path];
+    if (!d) return nil;
+    NSError *err = nil;
+    id o = [NSPropertyListSerialization propertyListWithData:d options:NSPropertyListImmutable format:NULL error:&err];
+    return [o isKindOfClass:[NSDictionary class]] ? o : nil;
+}
+
 static NSDictionary *readAccount(NSString *dir) {
     NSMutableDictionary *info = [@{
         @"account": @"", @"masked": @"", @"loggedIn": @NO,
@@ -105,19 +114,20 @@ static NSDictionary *readAccount(NSString *dir) {
     if (!dir) return info;
     NSString *prefs = [dir stringByAppendingPathComponent:
                        [NSString stringWithFormat:@"Library/Preferences/%@.plist", kBundleId]];
-    NSDictionary *pl = [NSDictionary dictionaryWithContentsOfFile:prefs];
-    if (pl) {
-        for (NSString *k in @[@"UserPhone", @"theUserAccountID", @"kHNCaiYunUserPhone", @"ASSDKUserIdKeyString"]) {
-            NSString *v = [pl[k] description];
-            if (looksLikePhone(v)) { info[@"account"] = v; break; }
-        }
+    NSDictionary *pl = readPlistFile(prefs);
+    for (NSString *k in @[@"UserPhone", @"kHNCaiYunUserPhone", @"theUserAccountID", @"ASSDKUserIdKeyString"]) {
+        NSString *v = [pl[k] description];
+        if (looksLikePhone(v)) { info[@"account"] = v; break; }
     }
     NSString *ui = [dir stringByAppendingPathComponent:@"Documents/userInfo.a"];
-    NSDictionary *u = [NSDictionary dictionaryWithContentsOfFile:ui];
+    NSDictionary *u = readPlistFile(ui);
     if (u) {
         info[@"masked"] = [u[@"username"] description] ?: @"";
         info[@"loggedIn"] = @([u[@"isLogin"] boolValue]);
     }
+    helper_log([NSString stringWithFormat:@"readAccount prefs=%@ userInfo=%@ acct=%@ masked=%@",
+                pl ? @"ok" : @"nil", u ? @"ok" : @"nil",
+                info[@"account"] ?: @"", info[@"masked"] ?: @""]);
     return info;
 }
 
