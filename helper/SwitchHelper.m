@@ -430,7 +430,7 @@ static void launchApp(void) {
     }
     pid_t pid = fork();
     if (pid < 0) {
-        helper_log("launchApp fork failed");
+        helper_log(@"launchApp fork failed");
         sh([NSString stringWithFormat:@"uiopen --bundleid %@", kBundleId]);
         return;
     }
