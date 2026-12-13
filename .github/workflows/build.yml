@@ -44,5 +44,5 @@ jobs:
       - name: Upload deb artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cmccswitch-deb
+          name: session-switch-deb
           path: tweak/packages/*.deb
