@@ -213,10 +213,12 @@ static void kc_import(NSString *dir) {
 #pragma mark - 命令文件监听（与 root 助手握手）
 
 static void ss_cmd_poll(void) {
-    ss_probe("cmd-poll", @"tick");
     NSString *dir = ss_dir();
     NSString *cmdPath = [dir stringByAppendingPathComponent:kRelCmd];
-    NSData *d = [NSData dataWithContentsOfFile:cmdPath];
+    BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:cmdPath];
+    ss_probe("cmd", [NSString stringWithFormat:@"dir=%s path=%s exists=%d",
+                     dir.UTF8String, cmdPath.UTF8String, exists]);
+    NSData *d = exists ? [NSData dataWithContentsOfFile:cmdPath] : nil;
     if (!d) { ss_probe("cmd", @"no-file"); return; }
     NSDictionary *cmd = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
     if (!cmd) { ss_probe("cmd", @"json-nil"); return; }
