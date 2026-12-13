@@ -38,9 +38,7 @@ jobs:
         env:
           THEOS: ${{ github.workspace }}/theos
           THEOS_PACKAGE_SCHEME: rootless
-        # 不传 FINALPACKAGE：theos 的 final 打包阶段会把 filter plist 转成 binary1，
-        # 注入端对 binary filter plist 解析不匹配导致 dylib 被跳过；保持 XML 文本 plist。
-        run: make package ROOTLESS=1
+        run: make package ROOTLESS=1 FINALPACKAGE=1
 
       - name: Capture link diagnostics
         working-directory: tweak
