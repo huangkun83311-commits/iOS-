@@ -1,5 +1,5 @@
 // SessionSwitchTweak.xm
-// 仅注入目标 APP；从本机 /var/mobile/Switcher/active/profile.json 读取当前记录画像并返回。
+// 仅注入目标 APP；画像与探针均落在本进程容器内（Documents/.session/）。
 // 读不到画像时一律回落原实现，保证 APP 正常启动。
 // hook_probe.log 为真机探针：记录加载事件与各标识返回值，验证 Hook 是否生效。
 
@@ -7,11 +7,20 @@
 #import <UIKit/UIKit.h>
 #import <AdSupport/AdSupport.h>
 
+static NSString *ss_dir(void) {
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/.session"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:dir]) {
+        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    }
+    return dir;
+}
+
 static NSDictionary *ss_profile(void) {
     static NSDictionary *cached = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        NSString *path = @"/var/mobile/Switcher/active/profile.json";
+        NSString *path = [ss_dir() stringByAppendingPathComponent:@"profile.json"];
         NSData *data = [NSData dataWithContentsOfFile:path];
         if (data) {
             id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
@@ -38,8 +47,8 @@ static NSUUID *ss_uuid(NSString *key) {
 }
 
 static void ss_probe(const char *tag, NSString *val) {
-    const char *path = "/var/mobile/Switcher/hook_probe.log";
-    FILE *f = fopen(path, "a");
+    NSString *path = [ss_dir() stringByAppendingPathComponent:@"hook_probe.log"];
+    FILE *f = fopen(path.UTF8String, "a");
     if (!f) return;
     time_t t = time(NULL);
     char ts[32];
