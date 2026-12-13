@@ -367,10 +367,26 @@ static void startServer(void) {
     }
 }
 
+static void helper_log(NSString *msg) {
+    NSString *p = [kSwitchRoot stringByAppendingPathComponent:@"helper.log"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:p]) [fm createFileAtPath:p contents:nil attributes:nil];
+    NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:p];
+    if (!h) return;
+    [h seekToEndOfFile];
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date].description, msg];
+    [h writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+    [h closeFile];
+}
+
 int main(void) {
     @autoreleasepool {
         sh([NSString stringWithFormat:@"mkdir -p '%@' '%@' '%@'", kSwitchRoot, kProfileDir, kStagingDir]);
         sh([NSString stringWithFormat:@"chown -R %d:%d '%@'", kMobileUid, kMobileGid, kSwitchRoot]);
+        NSString *dir = resolveDataDir();
+        NSDictionary *acc = readAccount(dir);
+        helper_log([NSString stringWithFormat:@"started dir=%@ account=%@ masked=%@",
+                    dir ?: @"(nil)", acc[@"account"] ?: @"", acc[@"masked"] ?: @""]);
         startServer();
     }
     return 0;
