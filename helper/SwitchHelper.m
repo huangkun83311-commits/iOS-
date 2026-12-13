@@ -10,6 +10,7 @@
 #import <sys/stat.h>
 #import <unistd.h>
 #import <stdlib.h>
+#import <stdio.h>
 #import <string.h>
 #import <fcntl.h>
 #import <errno.h>
@@ -772,7 +773,8 @@ int main(int argc, char *argv[]) {
             NSDictionary *profile = ensureProfile(dir, acc[@"account"] ?: @"");
             NSDictionary *resp = @{@"ok": @YES, @"account": acc ?: @{}, @"profile": profile ?: @{}};
             NSData *jd = [NSJSONSerialization dataWithJSONObject:resp options:NSJSONWritingPrettyPrinted error:nil];
-            printf("%s\n", jd ? jd.UTF8String : "{\"err\":\"json nil\"}");
+            NSString *js = jd ? [[NSString alloc] initWithData:jd encoding:NSUTF8StringEncoding] : @"{\"err\":\"json nil\"}";
+            printf("%s\n", js.UTF8String);
             return 0;
         }
         NSString *dir = resolveDataDir();
