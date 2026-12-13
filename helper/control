@@ -4,4 +4,5 @@ Version: 1.0.0
 Architecture: iphoneos-arm64
 Section: Utilities
 Depends: ellekit
+Maintainer: kun <kun@local>
 Description: Root 特权快照助手（LaunchDaemon），供手机端控制台经本地 socket 调用，完成目标应用容器的备份/还原/删除/切换与进程控制。
