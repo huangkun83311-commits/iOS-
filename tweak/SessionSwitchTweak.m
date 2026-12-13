@@ -67,6 +67,14 @@ static void ss_swizzle(Class cls, SEL origSel, SEL newSel) {
     method_exchangeImplementations(orig, newM);
 }
 
+static void ss_swizzle_class(Class cls, SEL origSel, SEL newSel) {
+    Method orig = class_getClassMethod(cls, origSel);
+    if (!orig) return;
+    Method newM = class_getClassMethod(cls, newSel);
+    if (!newM) return;
+    method_exchangeImplementations(orig, newM);
+}
+
 #pragma mark - UIDevice
 
 @interface UIDevice (SS)
@@ -124,6 +132,68 @@ static void ss_swizzle(Class cls, SEL origSel, SEL newSel) {
 
 @end
 
+#pragma mark - NSProcessInfo（系统版本）
+
+@interface NSProcessInfo (SS)
+- (NSString *)ss_operatingSystemVersionString;
+@end
+
+@implementation NSProcessInfo (SS)
+- (NSString *)ss_operatingSystemVersionString {
+    NSString *ret = ss_field(@"systemVersion", [self ss_operatingSystemVersionString]);
+    ss_probe("systemVersionString", ret);
+    return ret;
+}
+@end
+
+#pragma mark - NSTimeZone（时区）
+
+@interface NSTimeZone (SS)
++ (NSTimeZone *)ss_defaultTimeZone;
++ (NSTimeZone *)ss_systemTimeZone;
+@end
+
+@implementation NSTimeZone (SS)
++ (NSTimeZone *)ss_defaultTimeZone {
+    NSString *tz = ss_field(@"timezone", nil);
+    NSTimeZone *orig = [self ss_defaultTimeZone];
+    NSTimeZone *ret = tz ? ([NSTimeZone timeZoneWithName:tz] ?: orig) : orig;
+    ss_probe("timezone", ret.name);
+    return ret;
+}
++ (NSTimeZone *)ss_systemTimeZone {
+    NSString *tz = ss_field(@"timezone", nil);
+    NSTimeZone *orig = [self ss_systemTimeZone];
+    NSTimeZone *ret = tz ? ([NSTimeZone timeZoneWithName:tz] ?: orig) : orig;
+    ss_probe("systemTimeZone", ret.name);
+    return ret;
+}
+@end
+
+#pragma mark - NSLocale（地区 / 语言）
+
+@interface NSLocale (SS)
++ (NSLocale *)ss_currentLocale;
++ (NSLocale *)ss_autoupdatingCurrentLocale;
+@end
+
+@implementation NSLocale (SS)
++ (NSLocale *)ss_currentLocale {
+    NSString *lg = ss_field(@"language", nil);
+    NSLocale *orig = [self ss_currentLocale];
+    NSLocale *ret = lg ? [[NSLocale alloc] initWithLocaleIdentifier:lg] : orig;
+    ss_probe("locale", ret.localeIdentifier);
+    return ret;
+}
++ (NSLocale *)ss_autoupdatingCurrentLocale {
+    NSString *lg = ss_field(@"language", nil);
+    NSLocale *orig = [self ss_autoupdatingCurrentLocale];
+    NSLocale *ret = lg ? [[NSLocale alloc] initWithLocaleIdentifier:lg] : orig;
+    ss_probe("autoLocale", ret.localeIdentifier);
+    return ret;
+}
+@end
+
 #pragma mark - Constructor
 
 __attribute__((constructor))
@@ -134,6 +204,11 @@ static void ss_init(void) {
     ss_swizzle([UIDevice class], @selector(systemVersion), @selector(ss_systemVersion));
     ss_swizzle([UIDevice class], @selector(name), @selector(ss_name));
     ss_swizzle([ASIdentifierManager class], @selector(advertisingIdentifier), @selector(ss_advertisingIdentifier));
+    ss_swizzle([NSProcessInfo class], @selector(operatingSystemVersionString), @selector(ss_operatingSystemVersionString));
+    ss_swizzle_class([NSTimeZone class], @selector(defaultTimeZone), @selector(ss_defaultTimeZone));
+    ss_swizzle_class([NSTimeZone class], @selector(systemTimeZone), @selector(ss_systemTimeZone));
+    ss_swizzle_class([NSLocale class], @selector(currentLocale), @selector(ss_currentLocale));
+    ss_swizzle_class([NSLocale class], @selector(autoupdatingCurrentLocale), @selector(ss_autoupdatingCurrentLocale));
 
     // 主动读取一次，验证 swizzle 是否返回伪装值（不依赖 APP 何时调用）。
     @autoreleasepool {
@@ -142,5 +217,8 @@ static void ss_init(void) {
         ss_probe("model", dev.model);
         ss_probe("systemVersion", dev.systemVersion);
         ss_probe("deviceName", dev.name);
+        ss_probe("systemVersionString", [[NSProcessInfo processInfo] operatingSystemVersionString]);
+        ss_probe("timezone", [NSTimeZone defaultTimeZone].name);
+        ss_probe("locale", [NSLocale currentLocale].localeIdentifier);
     }
 }
