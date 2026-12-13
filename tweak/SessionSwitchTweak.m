@@ -134,4 +134,13 @@ static void ss_init(void) {
     ss_swizzle([UIDevice class], @selector(systemVersion), @selector(ss_systemVersion));
     ss_swizzle([UIDevice class], @selector(name), @selector(ss_name));
     ss_swizzle([ASIdentifierManager class], @selector(advertisingIdentifier), @selector(ss_advertisingIdentifier));
+
+    // 主动读取一次，验证 swizzle 是否返回伪装值（不依赖 APP 何时调用）。
+    @autoreleasepool {
+        UIDevice *dev = [UIDevice currentDevice];
+        ss_probe("IDFV", dev.identifierForVendor.UUIDString);
+        ss_probe("model", dev.model);
+        ss_probe("systemVersion", dev.systemVersion);
+        ss_probe("deviceName", dev.name);
+    }
 }
