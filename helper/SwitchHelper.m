@@ -29,6 +29,8 @@ static NSString * const kRegistry   = @"/var/mobile/Switcher/registry.json";
 static NSString * const kSockPath   = @"/var/mobile/Switcher/helper.sock";
 static const int kMobileUid = 501;
 static const int kMobileGid = 501;
+// 注入 dylib 路径（与 TweakInject 目录一致）；拉起目标进程时经 DYLD_INSERT_LIBRARIES 加载。
+static NSString * const kDylibPath  = @"/var/jb/Library/MobileSubstrate/DynamicLibraries/SessionSwitchTweak.dylib";
 
 // 目标 APP 关联的 App Group 共享容器标识（metadata MCMMetadataIdentifier）。
 static NSArray<NSString *> *GROUP_IDS(void) {
@@ -409,8 +411,35 @@ static void killApp(void) {
     }
 }
 
+// 动态解析目标 APP 的可执行路径（Bundle UUID 随重装可能变化，glob 匹配可执行名）。
+static NSString *resolveBundleExec(void) {
+    NSString *out = sh_out([NSString stringWithFormat:
+        @"ls -1 /var/containers/Bundle/Application/*/%@.app/%@ 2>/dev/null | head -1",
+        kExecName, kExecName]);
+    NSString *t = [out stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return t.length ? t : nil;
+}
+
 static void launchApp(void) {
-    sh([NSString stringWithFormat:@"uiopen --bundleid %@", kBundleId]);
+    NSString *exec = resolveBundleExec();
+    if (exec.length == 0) {
+        // 兜底：解析不到可执行时退回 SpringBoard 启动通道。
+        sh([NSString stringWithFormat:@"uiopen --bundleid %@", kBundleId]);
+        return;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        sh([NSString stringWithFormat:@"uiopen --bundleid %@", kBundleId]);
+        return;
+    }
+    if (pid == 0) {
+        // 子进程切到 mobile 身份，注入 dylib 后常驻；父进程不 wait，交由 init 收养。
+        setgid(kMobileGid);
+        setuid(kMobileUid);
+        setenv("DYLD_INSERT_LIBRARIES", [kDylibPath UTF8String], 1);
+        execl([exec UTF8String], [[exec lastPathComponent] UTF8String], (char *)NULL);
+        _exit(127);
+    }
 }
 
 static BOOL appRunning(void) {
