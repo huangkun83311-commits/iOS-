@@ -114,8 +114,8 @@ static NSDictionary *loadRegistry(NSFileManager *fm) {
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
     pad_diag(@"web didFinish");
-    [webView evaluateJavaScript:@"JSON.stringify({title:document.title, len:document.body.innerHTML.length, loc:location.href, bodyDisplay:getComputedStyle(document.body).display})"
-             completionHandler:^(id v, NSError *e) {
+    NSString *js = @"var h=document.getElementById('page-home');var r=h.getBoundingClientRect();JSON.stringify({homeDisplay:getComputedStyle(h).display,h:h.offsetHeight,w:h.offsetWidth,top:Math.round(r.top),scrollH:document.body.scrollHeight,text:(h.innerText||'').slice(0,40)})";
+    [webView evaluateJavaScript:js completionHandler:^(id v, NSError *e) {
         pad_diag([NSString stringWithFormat:@"dom=%@", v]);
     }];
 }
