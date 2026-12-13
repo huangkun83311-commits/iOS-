@@ -401,11 +401,15 @@ static void ss_install_c_hooks(void) {
     MSHookFunction((void *)&sysctlbyname, (void *)ss_hook_sysctlbyname,
                    (void **)&orig_sysctlbyname);
     MSHookFunction((void *)&uname, (void *)ss_hook_uname, (void **)&orig_uname);
+
+    // 本轮先回退未在真机验证稳定的 C hook（sysctl 索引式 / IORegistry / MGCopyAnswer）：
+    // 真机探针显示其干扰原 UIDevice.model 内部读取导致 SIGABRT（relativeString 未识别）。
+    // 待单独二分定位类型/符号问题后再逐个恢复。
+#if 0
     MSHookFunction((void *)&sysctl, (void *)ss_hook_sysctl, (void **)&orig_sysctl);
     MSHookFunction((void *)&IORegistryEntryCreateCFProperty, (void *)ss_hook_ioreg_prop,
                    (void **)&orig_ioreg_prop);
 
-    // MobileGestalt：运行时打开 libMobileGestalt，hook 公开 MGCopyAnswer。
     void *mg = dlopen("/usr/lib/libMobileGestalt.dylib", RTLD_NOW);
     if (mg) {
         void *mgSym = dlsym(mg, "MGCopyAnswer");
@@ -418,6 +422,7 @@ static void ss_install_c_hooks(void) {
     } else {
         ss_probe("C-hook", @"libMobileGestalt dlopen failed");
     }
+#endif
 
     // NSProcessInfo.operatingSystemVersionString：ObjC swizzle 未实际路由，
     // 改在 IMP 入口打补丁兜底。
