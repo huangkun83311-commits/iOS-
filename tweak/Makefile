@@ -17,7 +17,7 @@ TWEAK_NAME = SessionSwitchTweak
 
 SessionSwitchTweak_FILES = SessionSwitchTweak.m
 SessionSwitchTweak_CFLAGS = -fobjc-arc
-SessionSwitchTweak_FRAMEWORKS = Foundation UIKit CoreTelephony CoreLocation AdSupport SystemConfiguration Security
+SessionSwitchTweak_FRAMEWORKS = Foundation UIKit CoreTelephony CoreLocation AdSupport SystemConfiguration Security IOKit
 # 纯 runtime swizzle，不链接 CydiaSubstrate / ElleKit Hook 库，避免 @rpath framework 解析失败导致 dyld 拒载。
 
 include $(THEOS_MAKE_PATH)/tweak.mk

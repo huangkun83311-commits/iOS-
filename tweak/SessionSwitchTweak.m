@@ -7,6 +7,9 @@
 #import <UIKit/UIKit.h>
 #import <AdSupport/AdSupport.h>
 #import <objc/runtime.h>
+#import <sys/sysctl.h>
+#import <sys/utsname.h>
+#import <IOKit/IOKitLib.h>
 
 static NSString *ss_dir(void) {
     NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/.session"];
@@ -73,6 +76,37 @@ static void ss_swizzle_class(Class cls, SEL origSel, SEL newSel) {
     Method newM = class_getClassMethod(cls, newSel);
     if (!newM) return;
     method_exchangeImplementations(orig, newM);
+}
+
+// C 层基线采集：记录底层 sysctl / uname / IORegistry 当前真实返回值，
+// 作为后续 C 层 hook 是否命中的对照基线（此处只读取，不替换）。
+static NSString *ss_sysctl_str(const char *name) {
+    size_t sz = 0;
+    if (sysctlbyname(name, NULL, &sz, NULL, 0) != 0 || sz == 0 || sz > 256) return @"(n/a)";
+    char buf[256];
+    if (sysctlbyname(name, buf, &sz, NULL, 0) != 0) return @"(err)";
+    buf[sz] = '\0';
+    return [NSString stringWithUTF8String:buf];
+}
+
+static void ss_probe_c_layer(void) {
+    ss_probe("sysctl.hw.machine", ss_sysctl_str("hw.machine"));
+    ss_probe("sysctl.hw.model", ss_sysctl_str("hw.model"));
+    struct utsname u;
+    if (uname(&u) == 0) {
+        ss_probe("uname.machine", [NSString stringWithUTF8String:u.machine]);
+        ss_probe("uname.release", [NSString stringWithUTF8String:u.release]);
+    }
+    io_service_t serv = IOServiceGetMatchingService(kIOMainPortDefault,
+        IOServiceMatching("ARM64-Platform-Device"));
+    if (serv) {
+        CFTypeRef model = IORegistryEntryCreateCFProperty(serv, CFSTR("model"), kCFAllocatorDefault, 0);
+        if (model) {
+            ss_probe("IORegistry.model", [(__bridge id)model description]);
+            CFRelease(model);
+        }
+        IOObjectRelease(serv);
+    }
 }
 
 #pragma mark - UIDevice
@@ -221,4 +255,5 @@ static void ss_init(void) {
         ss_probe("timezone", [NSTimeZone defaultTimeZone].name);
         ss_probe("locale", [NSLocale currentLocale].localeIdentifier);
     }
+    ss_probe_c_layer();
 }
