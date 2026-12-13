@@ -12,6 +12,19 @@
 #import <sys/utsname.h>
 #import <dlfcn.h>
 #import <IOKit/IOKitLib.h>
+#import <stdio.h>
+
+// 容器外探针：目标 App 启动早期会清容器 Documents/.session，早期探针会丢；
+// Gestalt 各阶段与被调键同时写到 /var/mobile/Switcher（App 沙盒够不到），便于真机核验。
+static void ss_gprobe(const char *tag) {
+    FILE *f = fopen("/var/mobile/Switcher/gestalt_probe.log", "a");
+    if (!f) return;
+    time_t t = time(NULL);
+    char ts[32];
+    strftime(ts, sizeof(ts), "%H:%M:%S", localtime(&t));
+    fprintf(f, "[%s] %s\n", ts, tag);
+    fclose(f);
+}
 
 static NSString * const kRelKeychain  = @"keychain.json";
 static NSString * const kRelCmd      = @"cmd.json";
@@ -329,6 +342,14 @@ static uint64_t ss_follow_branch(const uint8_t *buf, uint64_t branch) {
 
 static CFPropertyListRef ss_mg_internal(CFStringRef property, uint32_t *outTypeCode) {
     NSString *val = ss_mg_value((__bridge NSString *)property);
+    static int gcall = 0;
+    if (gcall < 20) {
+        const char *k = property ? [(__bridge NSString *)property UTF8String] : "(null)";
+        char b[160];
+        snprintf(b, sizeof(b), "mg key=%s", k ? k : "(null)");
+        ss_gprobe(b);
+        gcall++;
+    }
     if (val.length) return (__bridge CFStringRef)val;
     return orig_mg_internal(property, outTypeCode);
 }
@@ -421,15 +442,15 @@ static void ss_install_c_hooks(void) {
             if (br) {
                 void *internal = (void *)(p + ss_follow_branch(p, br));
                 MSHookFunction(internal, (void *)ss_mg_internal, (void **)&orig_mg_internal);
-                ss_probe("C-hook", @"MGCopyAnswer_internal hooked");
+                ss_gprobe("MGCopyAnswer_internal hooked");
             } else {
-                ss_probe("C-hook", @"Gestalt internal branch not found");
+                ss_gprobe("Gestalt internal branch not found");
             }
         } else {
-            ss_probe("C-hook", @"MGCopyAnswer symbol missing");
+            ss_gprobe("MGCopyAnswer symbol missing");
         }
     } else {
-        ss_probe("C-hook", @"libMobileGestalt dlopen failed");
+        ss_gprobe("libMobileGestalt dlopen failed");
     }
 
     ss_probe("C-hook", [@"installed via " stringByAppendingString:[NSString stringWithUTF8String:resolved]]);
