@@ -213,6 +213,7 @@ static void kc_import(NSString *dir) {
 #pragma mark - 命令文件监听（与 root 助手握手）
 
 static void ss_cmd_poll(void) {
+    ss_probe("cmd-poll", @"tick");
     NSString *dir = ss_dir();
     NSString *cmdPath = [dir stringByAppendingPathComponent:kRelCmd];
     NSData *d = [NSData dataWithContentsOfFile:cmdPath];
@@ -243,12 +244,13 @@ static void ss_cmd_poll(void) {
     [[NSFileManager defaultManager] removeItemAtPath:cmdPath error:nil];
 }
 
+static dispatch_source_t ss_cmd_timer = NULL;
 static void ss_cmd_listen(void) {
     dispatch_queue_t q = dispatch_queue_create("switcher.cmd", DISPATCH_QUEUE_SERIAL);
-    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
-    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), 1 * NSEC_PER_SEC, 0);
-    dispatch_source_set_event_handler(t, ^{ ss_cmd_poll(); });
-    dispatch_resume(t);
+    ss_cmd_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(ss_cmd_timer, dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), 1 * NSEC_PER_SEC, 0);
+    dispatch_source_set_event_handler(ss_cmd_timer, ^{ ss_cmd_poll(); });
+    dispatch_resume(ss_cmd_timer);
 }
 
 #pragma mark - C 层 hook
