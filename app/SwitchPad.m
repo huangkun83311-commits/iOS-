@@ -7,6 +7,9 @@
 static NSString * const kBundleId = @"cn.10086.app";
 static NSString * const kRegistry = @"/var/mobile/Switcher/registry.json";
 
+static void ss_log(NSString *line);
+static NSUInteger countSub(UIView *v);
+
 #pragma mark - 数据读取
 
 static BOOL looksLikePhone(NSString *s) {
