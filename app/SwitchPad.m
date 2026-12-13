@@ -89,27 +89,16 @@ static NSDictionary *loadRegistry(NSFileManager *fm) {
 @implementation PadViewController
 
 - (void)loadView {
-    WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
-    cfg.preferences.javaScriptCanOpenWindowsAutomatically = YES;
-    WKUserContentController *uc = [[WKUserContentController alloc] init];
-    [uc addScriptMessageHandler:self name:@"pad"];
-    cfg.userContentController = uc;
-
-    self.webView = [[WKWebView alloc] initWithFrame:[UIScreen mainScreen].bounds configuration:cfg];
-    self.webView.navigationDelegate = self;
-    self.webView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.webView.opaque = NO;
-    self.webView.backgroundColor = [UIColor colorWithRed:0.93 green:0.94 blue:0.96 alpha:1.0];
-    self.view = self.webView;
+    UIView *root = [[UIView alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    root.backgroundColor = [UIColor colorWithRed:0.93 green:0.94 blue:0.96 alpha:1.0];
+    self.view = root;
 }
 
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    NSURL *url = [[NSBundle mainBundle] URLForResource:@"index" withExtension:@"html"];
-    pad_diag([NSString stringWithFormat:@"bundle url=%@", url]);
-    if (url) {
-        [self.webView loadFileURL:url allowingReadAccessToURL:url.URLByDeletingLastPathComponent];
-    }
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    pad_diag([NSString stringWithFormat:@"viewDidAppear viewFrame=%@ windowFrame=%@",
+              NSStringFromCGRect(self.view.frame),
+              NSStringFromCGRect(self.view.window.frame)]);
 }
 
 #pragma mark - WebView navigation
