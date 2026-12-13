@@ -124,14 +124,20 @@ static void ss_swizzle(Class cls, SEL origSel, SEL newSel) {
 
 @end
 
-#pragma mark - Constructor
+#pragma mark - Bootstrap
 
-__attribute__((constructor))
-static void ss_init(void) {
-    ss_probe("init", @"SessionSwitchTweak loaded");
+@interface SSBootstrap
+@end
+
+@implementation SSBootstrap
+
++ (void)load {
+    ss_probe("init", @"SessionSwitchTweak loaded via +load");
     ss_swizzle([UIDevice class], @selector(identifierForVendor), @selector(ss_identifierForVendor));
     ss_swizzle([UIDevice class], @selector(model), @selector(ss_model));
     ss_swizzle([UIDevice class], @selector(systemVersion), @selector(ss_systemVersion));
     ss_swizzle([UIDevice class], @selector(name), @selector(ss_name));
     ss_swizzle([ASIdentifierManager class], @selector(advertisingIdentifier), @selector(ss_advertisingIdentifier));
 }
+
+@end
