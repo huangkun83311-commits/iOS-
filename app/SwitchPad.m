@@ -146,7 +146,8 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
         if (i == 0) {
             [p.topAnchor constraintEqualToAnchor:self.scroll.topAnchor constant:12].active = YES;
         } else {
-            [p.topAnchor constraintEqualToAnchor:panels[i-1].bottomAnchor constant:12].active = YES;
+            UIView *prev = panels[i-1];
+            [p.topAnchor constraintEqualToAnchor:prev.bottomAnchor constant:12].active = YES;
         }
         [p.bottomAnchor constraintEqualToAnchor:self.scroll.bottomAnchor constant:-12].active = YES;
     }];
@@ -332,7 +333,8 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
         if (i == 0) {
             [b.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor].active = YES;
         } else {
-            [b.leadingAnchor constraintEqualToAnchor:[btns[i-1] trailingAnchor]].active = YES;
+            UIButton *prev = btns[i-1];
+            [b.leadingAnchor constraintEqualToAnchor:prev.trailingAnchor].active = YES;
         }
     }];
 }
