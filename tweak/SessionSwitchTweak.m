@@ -13,9 +13,9 @@
 #import <dlfcn.h>
 #import <IOKit/IOKitLib.h>
 
-static NSString * const kRelKeychain  = @"Documents/.session/keychain.json";
-static NSString * const kRelCmd      = @"Documents/.session/cmd.json";
-static NSString * const kRelCmdResult = @"Documents/.session/cmd.result.json";
+static NSString * const kRelKeychain  = @"keychain.json";
+static NSString * const kRelCmd      = @"cmd.json";
+static NSString * const kRelCmdResult = @"cmd.result.json";
 
 static NSString *ss_dir(void) {
     NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/.session"];
@@ -217,9 +217,9 @@ static void ss_cmd_poll(void) {
     NSString *dir = ss_dir();
     NSString *cmdPath = [dir stringByAppendingPathComponent:kRelCmd];
     NSData *d = [NSData dataWithContentsOfFile:cmdPath];
-    if (!d) return;
+    if (!d) { ss_probe("cmd", @"no-file"); return; }
     NSDictionary *cmd = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
-    if (!cmd) return;
+    if (!cmd) { ss_probe("cmd", @"json-nil"); return; }
     NSString *action = cmd[@"action"] ?: @"";
     NSString *token = cmd[@"token"] ?: @"";
     NSMutableDictionary *result = [@{@"action": action, @"token": token} mutableCopy];
