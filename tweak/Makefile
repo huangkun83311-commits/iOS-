@@ -1,7 +1,7 @@
 # CMCCSwitchTweak — 注入 cn.10086.app 的轻量指纹/会话切换 dylib
 # rootless 构建，GitHub Actions (Linux) 交叉编译，ldid 签名，无需开发者证书
 
-ARCHS = arm64 arm64e
+ARCHS = arm64
 TARGET = iphone:clang:16.5:15.0
 THEOS_PACKAGE_SCHEME = rootless
 INSTALL_TARGET_PROCESSES = ChinaMobile

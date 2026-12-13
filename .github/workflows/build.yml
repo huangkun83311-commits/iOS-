@@ -7,17 +7,14 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential make perl rsync zip xz-utils fakeroot ldid
+      - name: Install dependencies
+        run: brew install make ldid
 
-      - name: Checkout theos
+      - name: Setup Theos
         uses: actions/checkout@v4
         with:
           repository: theos/theos
@@ -25,22 +22,16 @@ jobs:
           submodules: recursive
           path: theos
 
-      - name: Checkout SDKs
-        uses: actions/checkout@v4
-        with:
-          repository: theos/sdks
-          ref: master
-          path: theos/sdks
-
-      - name: Install iOS cross toolchain (x86_64 runner)
+      - name: Download iOS SDK (16.5)
         run: |
-          mkdir -p theos/toolchain
-          curl -fL --retry 3 \
-            -o toolchain.tar.xz \
-            https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz
-          tar -xf toolchain.tar.xz -C theos/toolchain
-          rm -f toolchain.tar.xz
-          ls -R theos/toolchain | head -40
+          git clone --quiet -n --depth=1 --filter=tree:0 https://github.com/theos/sdks.git
+          cd sdks
+          git sparse-checkout set --no-cone iPhoneOS16.5.sdk
+          git checkout
+          mkdir -p $THEOS/sdks
+          mv *.sdk $THEOS/sdks
+        env:
+          THEOS: ${{ github.workspace }}/theos
 
       - name: Build rootless deb
         working-directory: tweak
