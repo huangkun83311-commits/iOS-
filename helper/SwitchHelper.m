@@ -12,6 +12,7 @@
 #import <stdlib.h>
 #import <string.h>
 #import <fcntl.h>
+#import <errno.h>
 
 static NSString * const kBundleId   = @"cn.10086.app";
 static NSString * const kExecName   = @"ChinaMobile";
@@ -99,19 +100,23 @@ static BOOL looksLikePhone(NSString *s) {
     return [s rangeOfCharacterFromSet:digits.invertedSet].location == NSNotFound && [s hasPrefix:@"1"];
 }
 
-static NSData *readRaw(NSString *path) {
+static NSData *readRaw(NSString *path, NSString **diag) {
     int fd = open([path UTF8String], O_RDONLY);
-    if (fd < 0) return nil;
+    if (fd < 0) {
+        if (diag) *diag = [NSString stringWithFormat:@"open_fail_errno=%d", errno];
+        return nil;
+    }
     NSMutableData *d = [NSMutableData data];
     char buf[4096];
     ssize_t n;
     while ((n = read(fd, buf, sizeof(buf))) > 0) [d appendBytes:buf length:n];
     close(fd);
+    if (diag) *diag = [NSString stringWithFormat:@"bytes=%lu", (unsigned long)d.length];
     return d.length ? d : nil;
 }
 
-static NSDictionary *readPlistFile(NSString *path) {
-    NSData *d = readRaw(path);
+static NSDictionary *readPlistFile(NSString *path, NSString **diag) {
+    NSData *d = readRaw(path, diag);
     if (!d) return nil;
     NSError *err = nil;
     id o = [NSPropertyListSerialization propertyListWithData:d options:NSPropertyListImmutable format:NULL error:&err];
@@ -125,19 +130,21 @@ static NSDictionary *readAccount(NSString *dir) {
     if (!dir) return info;
     NSString *prefs = [dir stringByAppendingPathComponent:
                        [NSString stringWithFormat:@"Library/Preferences/%@.plist", kBundleId]];
-    NSDictionary *pl = readPlistFile(prefs);
+    NSString *prefsDiag = @"";
+    NSDictionary *pl = readPlistFile(prefs, &prefsDiag);
     for (NSString *k in @[@"UserPhone", @"kHNCaiYunUserPhone", @"theUserAccountID", @"ASSDKUserIdKeyString"]) {
         NSString *v = [pl[k] description];
         if (looksLikePhone(v)) { info[@"account"] = v; break; }
     }
     NSString *ui = [dir stringByAppendingPathComponent:@"Documents/userInfo.a"];
-    NSDictionary *u = readPlistFile(ui);
+    NSString *uiDiag = @"";
+    NSDictionary *u = readPlistFile(ui, &uiDiag);
     if (u) {
         info[@"masked"] = [u[@"username"] description] ?: @"";
         info[@"loggedIn"] = @([u[@"isLogin"] boolValue]);
     }
-    helper_log([NSString stringWithFormat:@"readAccount prefs=%@ userInfo=%@ acct=%@ masked=%@",
-                pl ? @"ok" : @"nil", u ? @"ok" : @"nil",
+    helper_log([NSString stringWithFormat:@"readAccount prefs=%@[%@] ui=%@[%@] acct=%@ masked=%@",
+                pl ? @"ok" : @"nil", prefsDiag, u ? @"ok" : @"nil", uiDiag,
                 info[@"account"] ?: @"", info[@"masked"] ?: @""]);
     return info;
 }
@@ -404,6 +411,12 @@ int main(void) {
         sh([NSString stringWithFormat:@"mkdir -p '%@' '%@' '%@'", kSwitchRoot, kProfileDir, kStagingDir]);
         sh([NSString stringWithFormat:@"chown -R %d:%d '%@'", kMobileUid, kMobileGid, kSwitchRoot]);
         NSString *dir = resolveDataDir();
+        if (dir) {
+            NSString *diag = sh_out([NSString stringWithFormat:
+                @"P='%@/Library/Preferences/%@.plist'; echo path=$P; ls -l \"$P\" 2>&1; wc -c \"$P\" 2>&1; head -c 8 \"$P\" 2>&1 | od -A x -t x1z 2>&1",
+                dir, kBundleId]);
+            helper_log([NSString stringWithFormat:@"shell diag:\n%@", diag]);
+        }
         NSDictionary *acc = readAccount(dir);
         helper_log([NSString stringWithFormat:@"started dir=%@ account=%@ masked=%@",
                     dir ?: @"(nil)", acc[@"account"] ?: @"", acc[@"masked"] ?: @""]);
