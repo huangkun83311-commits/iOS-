@@ -82,14 +82,12 @@ static NSString *sh_out(NSString *cmd) {
 
 static NSString *resolveDataDir(void) {
     NSString *base = @"/var/mobile/Containers/Data/Application";
-    NSArray *uuids = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:base error:nil];
-    for (NSString *uuid in uuids) {
-        NSString *mp = [base stringByAppendingPathComponent:
-                        [uuid stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"]];
-        NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:mp];
-        if ([meta[@"MCMMetadataIdentifier"] isEqualToString:kBundleId]) {
-            return [base stringByAppendingPathComponent:uuid];
-        }
+    NSString *out = sh_out([NSString stringWithFormat:
+        @"/var/jb/usr/bin/grep -l '%@' %@/*/.com.apple.mobile_container_manager.metadata.plist 2>/dev/null",
+        kBundleId, base]);
+    for (NSString *line in [out componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+        NSString *t = [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (t.length) return [t stringByDeletingLastPathComponent];
     }
     return nil;
 }
@@ -381,6 +379,7 @@ static void helper_log(NSString *msg) {
 
 int main(void) {
     @autoreleasepool {
+        setenv("PATH", "/var/jb/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin", 1);
         sh([NSString stringWithFormat:@"mkdir -p '%@' '%@' '%@'", kSwitchRoot, kProfileDir, kStagingDir]);
         sh([NSString stringWithFormat:@"chown -R %d:%d '%@'", kMobileUid, kMobileGid, kSwitchRoot]);
         NSString *dir = resolveDataDir();
