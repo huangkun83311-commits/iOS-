@@ -99,8 +99,19 @@ static BOOL looksLikePhone(NSString *s) {
     return [s rangeOfCharacterFromSet:digits.invertedSet].location == NSNotFound && [s hasPrefix:@"1"];
 }
 
+static NSData *readRaw(NSString *path) {
+    int fd = open([path UTF8String], O_RDONLY);
+    if (fd < 0) return nil;
+    NSMutableData *d = [NSMutableData data];
+    char buf[4096];
+    ssize_t n;
+    while ((n = read(fd, buf, sizeof(buf))) > 0) [d appendBytes:buf length:n];
+    close(fd);
+    return d.length ? d : nil;
+}
+
 static NSDictionary *readPlistFile(NSString *path) {
-    NSData *d = [NSData dataWithContentsOfFile:path];
+    NSData *d = readRaw(path);
     if (!d) return nil;
     NSError *err = nil;
     id o = [NSPropertyListSerialization propertyListWithData:d options:NSPropertyListImmutable format:NULL error:&err];
