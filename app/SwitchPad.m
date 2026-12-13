@@ -100,6 +100,8 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 @property (nonatomic, strong) NSArray<NSDictionary *> *backups;
 @property (nonatomic, copy) NSString *activeName;
 @property (nonatomic, copy) NSDictionary *account;
+@property (nonatomic, assign) BOOL busy;
+@property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UILabel *homeTarget;
 @property (nonatomic, strong) UILabel *devModel;
 @property (nonatomic, strong) UILabel *devOs;
@@ -160,6 +162,14 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     }];
 
     [self buildTabBar];
+
+    self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
+    self.spinner.hidesWhenStopped = YES;
+    self.spinner.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:self.spinner];
+    [self.spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor].active = YES;
+    [self.spinner.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor].active = YES;
+
     [self showPanel:0];
 }
 
@@ -365,6 +375,21 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 
 #pragma mark - 数据 / 命令
 
+- (void)applyButtonEnabled:(UIView *)v flag:(BOOL)flag {
+    if ([v isKindOfClass:[UIButton class]]) {
+        UIButton *b = (UIButton *)v;
+        b.enabled = flag;
+        b.alpha = flag ? 1.0 : 0.5;
+    }
+    for (UIView *s in v.subviews) [self applyButtonEnabled:s flag:flag];
+}
+
+- (void)setBusy:(BOOL)busy {
+    _busy = busy;
+    if (busy) [self.spinner startAnimating]; else [self.spinner stopAnimating];
+    [self applyButtonEnabled:self.view flag:!busy];
+}
+
 - (void)refresh {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSDictionary *cur = helperCall(@{@"cmd": @"current"});
@@ -382,6 +407,17 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
             self.devModel.text = model ?: @"—";
             self.devOs.text = [NSString stringWithFormat:@"iOS %@", osVer ?: @"—"];
             [self.table reloadData];
+            if (self.backups.count == 0) {
+                UILabel *empty = [[UILabel alloc] init];
+                empty.text = @"暂无备份记录\n点击「＋ 备份当前」留存当前环境";
+                empty.textColor = cSub();
+                empty.textAlignment = NSTextAlignmentCenter;
+                empty.numberOfLines = 2;
+                empty.font = [UIFont systemFontOfSize:14];
+                self.table.backgroundView = empty;
+            } else {
+                self.table.backgroundView = nil;
+            }
             NSString *curName = self.activeName.length ? self.activeName : @"全新环境";
             self.statLabel.text = [NSString stringWithFormat:@"共 %lu 条备份 · 当前：%@",
                                    (unsigned long)self.backups.count, curName];
@@ -391,9 +427,11 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 
 - (void)runCommand:(NSDictionary *)req {
     ss_log([NSString stringWithFormat:@"runCommand %@", req[@"cmd"]]);
+    [self setBusy:YES];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSDictionary *resp = helperCall(req);
         dispatch_async(dispatch_get_main_queue(), ^{
+            [self setBusy:NO];
             NSString *msg = resp[@"msg"] ?: (resp[@"ok"] ? @"完成" : @"操作失败");
             [self toast:msg];
             [self refresh];
@@ -468,6 +506,7 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (self.busy) return;
     NSDictionary *p = self.backups[indexPath.row];
     NSString *name = p[@"name"] ?: @"";
     NSString *sub = p[@"masked"] ?: p[@"phone"] ?: @"";
