@@ -415,18 +415,28 @@ static void helper_log(NSString *msg) {
     [h closeFile];
 }
 
-int main(void) {
+static void runSelfTest(void) {
+    NSString *name = [NSString stringWithFormat:@"selftest-%@", timestampName()];
+    NSDictionary *b = cmdBackup(name);
+    NSUInteger n1 = [loadRegistry()[@"profiles"] count];
+    helper_log([NSString stringWithFormat:@"selftest backup=%@ profiles_after=%lu", b, (unsigned long)n1]);
+    NSDictionary *r = cmdRestore(name);
+    helper_log([NSString stringWithFormat:@"selftest restore=%@", r]);
+    NSDictionary *d = cmdDelete(name);
+    NSUInteger n2 = [loadRegistry()[@"profiles"] count];
+    helper_log([NSString stringWithFormat:@"selftest delete=%@ profiles_after=%lu", d, (unsigned long)n2]);
+}
+
+int main(int argc, char *argv[]) {
     @autoreleasepool {
         setenv("PATH", "/var/jb/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin", 1);
         sh([NSString stringWithFormat:@"mkdir -p '%@' '%@' '%@'", kSwitchRoot, kProfileDir, kStagingDir]);
         sh([NSString stringWithFormat:@"chown -R %d:%d '%@'", kMobileUid, kMobileGid, kSwitchRoot]);
-        NSString *dir = resolveDataDir();
-        if (dir) {
-            NSString *diag = sh_out([NSString stringWithFormat:
-                @"P='%@/Library/Preferences/%@.plist'; echo path=$P; ls -l \"$P\" 2>&1; wc -c \"$P\" 2>&1; head -c 8 \"$P\" 2>&1 | od -A x -t x1z 2>&1",
-                dir, kBundleId]);
-            helper_log([NSString stringWithFormat:@"shell diag:\n%@", diag]);
+        if (argc > 1 && strcmp(argv[1], "--selftest") == 0) {
+            runSelfTest();
+            return 0;
         }
+        NSString *dir = resolveDataDir();
         NSDictionary *acc = readAccount(dir);
         helper_log([NSString stringWithFormat:@"started dir=%@ account=%@ masked=%@",
                     dir ?: @"(nil)", acc[@"account"] ?: @"", acc[@"masked"] ?: @""]);
