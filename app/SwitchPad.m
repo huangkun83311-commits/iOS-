@@ -13,21 +13,6 @@ static NSString * const kSwitchRoot = @"/var/mobile/Switcher";
 static NSString * const kProfileDir = @"/var/mobile/Switcher/profiles";
 static NSString * const kRegistry = @"/var/mobile/Switcher/registry.json";
 
-// 快照纳入的容器相对路径（与 CLI INCLUDE 一致）
-static NSArray<NSString *> *kInclude(void) {
-    return @[
-        @"Library/Preferences",
-        @"Library/Cookies",
-        @"Library/HTTPStorages",
-        @"Library/Application Support",
-        @"Library/Saved Application State",
-        @"Library/WebKit",
-        @"Documents",
-        @"Library/file",
-        @"Library/DCPermanentCache",
-    ];
-}
-
 static BOOL looksLikePhone(NSString *s) {
     if (s.length != 11) return NO;
     NSCharacterSet *digits = [NSCharacterSet decimalDigitCharacterSet];
