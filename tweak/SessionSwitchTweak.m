@@ -162,13 +162,23 @@ static void ss_install_c_hooks(void) {
     if (!h) { ss_probe("C-hook", @"dlopen failed"); return; }
 
     typedef void (*MSHookFunction_t)(void *sym, void *rep, void **orig);
-    MSHookFunction_t MSHookFunction = (MSHookFunction_t)dlsym(h, "_MSHookFunction");
+    // dlsym 标准名不带前导下划线；同时兼容带下划线与 ElleKit 原生 EK 前缀。
+    const char *hookNames[] = {
+        "MSHookFunction", "_MSHookFunction",
+        "EKHookFunction", "_EKHookFunction", NULL
+    };
+    MSHookFunction_t MSHookFunction = NULL;
+    const char *resolved = NULL;
+    for (int i = 0; hookNames[i]; i++) {
+        MSHookFunction = (MSHookFunction_t)dlsym(h, hookNames[i]);
+        if (MSHookFunction) { resolved = hookNames[i]; break; }
+    }
     if (!MSHookFunction) { ss_probe("C-hook", @"MSHookFunction missing"); return; }
 
     MSHookFunction((void *)&sysctlbyname, (void *)ss_hook_sysctlbyname,
                    (void **)&orig_sysctlbyname);
     MSHookFunction((void *)&uname, (void *)ss_hook_uname, (void **)&orig_uname);
-    ss_probe("C-hook", @"installed sysctlbyname/uname");
+    ss_probe("C-hook", [@"installed via " stringByAppendingString:[NSString stringWithUTF8String:resolved]]);
 }
 
 #pragma mark - UIDevice
