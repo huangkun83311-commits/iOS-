@@ -766,6 +766,15 @@ int main(int argc, char *argv[]) {
             runSelfTest();
             return 0;
         }
+        if (argc > 1 && strcmp(argv[1], "--dump-current") == 0) {
+            NSString *dir = resolveDataDir();
+            NSDictionary *acc = readAccount(dir);
+            NSDictionary *profile = ensureProfile(dir, acc[@"account"] ?: @"");
+            NSDictionary *resp = @{@"ok": @YES, @"account": acc ?: @{}, @"profile": profile ?: @{}};
+            NSData *jd = [NSJSONSerialization dataWithJSONObject:resp options:NSJSONWritingPrettyPrinted error:nil];
+            printf("%s\n", jd ? jd.UTF8String : "{\"err\":\"json nil\"}");
+            return 0;
+        }
         NSString *dir = resolveDataDir();
         NSDictionary *acc = readAccount(dir);
         ensureProfile(dir, acc[@"account"] ?: @"");
