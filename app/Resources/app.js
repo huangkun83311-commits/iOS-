@@ -105,7 +105,7 @@ function renderBackups() {
     name.textContent = b.name;
     const sub = document.createElement('div');
     sub.className = 'backup-sub';
-    sub.textContent = '目标应用';
+    sub.textContent = b.masked || b.phone || '目标应用';
     main.appendChild(name);
     main.appendChild(sub);
 

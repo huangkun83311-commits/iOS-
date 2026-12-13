@@ -1,12 +1,88 @@
 // SwitchPad.m
 // 手机端本地快照控制台：独立 SpringBoard APP，内嵌 WKWebView 加载本地前端。
 // JS 桥协议：前端 postMessage {id, action, payload}；原生回 {id, ok, data, error}。
-// 第一版只读快照列表；备份/还原/删除走特权执行通道，接口预留，待接入。
+// 路径与元数据结构与管理端 CLI 对齐：profiles/<名称>/ 内含 container.tar + meta.json，
+// registry.json 记录 profiles 元数据。
 
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 
+static NSString * const kBundleId = @"cn.10086.app";
+static NSString * const kExecName = @"ChinaMobile";
 static NSString * const kSwitchRoot = @"/var/mobile/Switcher";
+static NSString * const kProfileDir = @"/var/mobile/Switcher/profiles";
+static NSString * const kRegistry = @"/var/mobile/Switcher/registry.json";
+
+// 快照纳入的容器相对路径（与 CLI INCLUDE 一致）
+static NSArray<NSString *> *kInclude(void) {
+    return @[
+        @"Library/Preferences",
+        @"Library/Cookies",
+        @"Library/HTTPStorages",
+        @"Library/Application Support",
+        @"Library/Saved Application State",
+        @"Library/WebKit",
+        @"Documents",
+        @"Library/file",
+        @"Library/DCPermanentCache",
+    ];
+}
+
+static BOOL looksLikePhone(NSString *s) {
+    if (s.length != 11) return NO;
+    NSCharacterSet *digits = [NSCharacterSet decimalDigitCharacterSet];
+    return [s rangeOfCharacterFromSet:digits.invertedSet].location == NSNotFound && [s hasPrefix:@"1"];
+}
+
+// 按 bundle id 解析目标 APP 数据容器路径
+static NSString *resolveDataDir(NSFileManager *fm) {
+    NSString *base = @"/var/mobile/Containers/Data/Application";
+    NSArray *uuids = [fm contentsOfDirectoryAtPath:base error:nil];
+    for (NSString *uuid in uuids) {
+        NSString *mp = [base stringByAppendingPathComponent:
+                        [uuid stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"]];
+        NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:mp];
+        if ([meta[@"MCMMetadataIdentifier"] isEqualToString:kBundleId]) {
+            return [base stringByAppendingPathComponent:uuid];
+        }
+    }
+    return nil;
+}
+
+// 读当前登录账号（偏好 plist + userInfo.a）
+static NSDictionary *readAccount(NSFileManager *fm, NSString *dir) {
+    NSMutableDictionary *info = [@{
+        @"account": @"", @"masked": @"", @"loggedIn": @NO,
+    } mutableCopy];
+    if (!dir) return info;
+
+    NSString *prefs = [dir stringByAppendingPathComponent:
+                        [NSString stringWithFormat:@"Library/Preferences/%@.plist", kBundleId]];
+    NSDictionary *pl = [NSDictionary dictionaryWithContentsOfFile:prefs];
+    if (pl) {
+        for (NSString *k in @[@"UserPhone", @"theUserAccountID", @"kHNCaiYunUserPhone", @"ASSDKUserIdKeyString"]) {
+            NSString *v = [pl[k] description];
+            if (looksLikePhone(v)) { info[@"account"] = v; break; }
+        }
+    }
+
+    NSString *ui = [dir stringByAppendingPathComponent:@"Documents/userInfo.a"];
+    NSDictionary *u = [NSDictionary dictionaryWithContentsOfFile:ui];
+    if (u) {
+        info[@"masked"] = [u[@"username"] description] ?: @"";
+        info[@"loggedIn"] = @([u[@"isLogin"] boolValue]);
+    }
+    return info;
+}
+
+static NSDictionary *loadRegistry(NSFileManager *fm) {
+    NSData *d = [NSData dataWithContentsOfFile:kRegistry];
+    if (d) {
+        id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+        if ([obj isKindOfClass:[NSDictionary class]]) return obj;
+    }
+    return @{ @"profiles": @[] };
+}
 
 #pragma mark - ViewController
 
@@ -62,36 +138,33 @@ static NSString * const kSwitchRoot = @"/var/mobile/Switcher";
 }
 
 - (NSDictionary *)handleAction:(NSString *)action payload:(NSDictionary *)payload {
-    if ([action isEqualToString:@"list"]) {
-        return [self listBackups];
-    }
-    if ([action isEqualToString:@"current"]) {
-        // 当前账号/选中备份：特权通道接入后回填容器登录态。
-        return @{ @"data": @{ @"account": @"", @"masked": @"", @"loggedIn": @NO, @"active": @"" } };
-    }
-    // 写操作：备份 / 还原 / 删除 / 清空 —— 待特权执行通道。
-    return @{ @"error": [NSString stringWithFormat:@"action '%@' 待特权执行通道接入", action ?: @"(null)"] };
-}
-
-- (NSDictionary *)listBackups {
     NSFileManager *fm = [NSFileManager defaultManager];
-    NSMutableArray *backups = [NSMutableArray array];
-    NSArray *entries = [fm contentsOfDirectoryAtPath:kSwitchRoot error:nil];
-    for (NSString *name in entries) {
-        if ([name hasPrefix:@"."]) continue;
-        NSString *full = [kSwitchRoot stringByAppendingPathComponent:name];
-        BOOL isDir = NO;
-        if ([fm fileExistsAtPath:full isDirectory:&isDir] && isDir) {
-            NSDictionary *attrs = [fm attributesOfItemAtPath:full error:nil];
-            NSDate *mtime = attrs[NSFileModificationDate];
+
+    if ([action isEqualToString:@"list"]) {
+        NSDictionary *reg = loadRegistry(fm);
+        NSArray *profiles = reg[@"profiles"] ?: @[];
+        NSMutableArray *backups = [NSMutableArray array];
+        for (NSDictionary *p in profiles) {
             [backups addObject:@{
-                @"name": name,
-                @"mtime": mtime ? @([mtime timeIntervalSince1970]) : @0,
+                @"name": p[@"name"] ?: @"",
+                @"phone": p[@"phone"] ?: @"",
+                @"masked": p[@"masked"] ?: @"",
+                @"created": p[@"created"] ?: @"",
+                @"size": p[@"size"] ?: @0,
             }];
         }
+        return @{ @"data": @{ @"backups": backups } };
     }
-    [backups sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES]]];
-    return @{ @"data": @{ @"backups": backups } };
+
+    if ([action isEqualToString:@"current"]) {
+        NSString *dir = resolveDataDir(fm);
+        NSMutableDictionary *acc = [[NSMutableDictionary alloc] initWithDictionary:readAccount(fm, dir)];
+        acc[@"active"] = @"";
+        return @{ @"data": acc };
+    }
+
+    // 写操作：备份 / 还原 / 删除 / 清空 —— 执行层接入中。
+    return @{ @"error": [NSString stringWithFormat:@"action '%@' 待接入执行层", action ?: @"(null)"] };
 }
 
 @end
