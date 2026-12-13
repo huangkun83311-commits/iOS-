@@ -249,9 +249,14 @@ static void ss_install_c_hooks(void) {
 
 @implementation NSProcessInfo (SS)
 - (NSString *)ss_operatingSystemVersionString {
-    NSString *ret = ss_field(@"systemVersion", [self ss_operatingSystemVersionString]);
-    ss_probe("systemVersionString", ret);
-    return ret;
+    NSString *ver = ss_field(@"systemVersion", nil);
+    if (ver.length) {
+        ss_probe("systemVersionString", ver);
+        return ver;
+    }
+    NSString *orig = [self ss_operatingSystemVersionString];
+    ss_probe("systemVersionString", orig);
+    return orig;
 }
 @end
 
@@ -315,6 +320,7 @@ static void ss_init(void) {
     ss_swizzle([ASIdentifierManager class], @selector(advertisingIdentifier), @selector(ss_advertisingIdentifier));
     BOOL okPVS = ss_swizzle([NSProcessInfo class], @selector(operatingSystemVersionString), @selector(ss_operatingSystemVersionString));
     ss_probe("swizzle.pvs", okPVS ? @"hit" : @"miss");
+    ss_probe("profile", ss_profile().description ?: @"(nil)");
     ss_swizzle_class([NSTimeZone class], @selector(defaultTimeZone), @selector(ss_defaultTimeZone));
     ss_swizzle_class([NSTimeZone class], @selector(systemTimeZone), @selector(ss_systemTimeZone));
     ss_swizzle_class([NSLocale class], @selector(currentLocale), @selector(ss_currentLocale));
