@@ -13,5 +13,7 @@ TWEAK_NAME = SessionSwitchTweak
 SessionSwitchTweak_FILES = SessionSwitchTweak.xm
 SessionSwitchTweak_CFLAGS = -fobjc-arc
 SessionSwitchTweak_FRAMEWORKS = Foundation UIKit CoreTelephony CoreLocation AdSupport SystemConfiguration Security
+# rootless 兼容层（ElleKit/CydiaSubstrate 软链）所在目录，供 @rpath 解析
+SessionSwitchTweak_LDFLAGS = -rpath /var/jb/Library/Frameworks -rpath /var/jb/usr/lib
 
 include $(THEOS_MAKE_PATH)/tweak.mk
