@@ -252,41 +252,94 @@ static void ss_cmd_listen(void) {
     dispatch_resume(ss_cmd_timer);
 }
 
-#pragma mark - C 层 hook
+#pragma mark - C 层 hook（sysctlbyname / uname）
 
 static int (*orig_sysctlbyname)(const char *name, void *oldp, size_t *oldlenp,
                                  void *newp, size_t newlen);
 static int (*orig_uname)(struct utsname *buf);
 
-// pvs(NSProcessInfo.operatingSystemVersionString) IMP 级补丁在 arm64e 上触发 SIGILL，
-// 本轮回退；ObjC 方法伪装改走 swizzle，底层 Gestalt 入口待后续单独验证。
-#if 0
-static NSString *(*orig_pvs)(id self, SEL _cmd);
-
-static NSString *repl_pvs(id self, SEL _cmd) {
-    NSString *ver = ss_field(@"productVersion", nil);
-    if (ver.length) {
-        ss_probe("systemVersionString", ver);
-        return ver;
-    }
-    NSString *orig = orig_pvs(self, _cmd);
-    ss_probe("systemVersionString", orig);
-    return orig;
-}
-#endif
-
 static NSString *ss_spoof_machine(void) {
     return ss_field(@"productType", nil);
 }
 
-#pragma mark - sysctl 索引式 / IORegistry / MobileGestalt（本轮回退，待二分后恢复）
+static int ss_hook_sysctlbyname(const char *name, void *oldp, size_t *oldlenp,
+                                 void *newp, size_t newlen) {
+    int rc = orig_sysctlbyname(name, oldp, oldlenp, newp, newlen);
+    if (!oldp || !oldlenp || !name) return rc;
+    NSString *m = ss_spoof_machine();
+    if (!m.length) return rc;
+    // hw.machine 是对外机型型号；hw.model 为内部代号，画像未配套，保持原值不覆写。
+    if (strcmp(name, "hw.machine") == 0) {
+        const char *mv = m.UTF8String;
+        size_t ml = strlen(mv);
+        size_t n = ml < *oldlenp ? ml : *oldlenp;
+        memcpy(oldp, mv, n);
+        ((char *)oldp)[n] = '\0';
+        *oldlenp = n;
+    }
+    return rc;
+}
+
+static int ss_hook_uname(struct utsname *buf) {
+    int rc = orig_uname(buf);
+    NSString *m = ss_spoof_machine();
+    if (m.length && buf) {
+        strncpy(buf->machine, m.UTF8String, sizeof(buf->machine) - 1);
+        buf->machine[sizeof(buf->machine) - 1] = '\0';
+    }
+    return rc;
+}
+
+#pragma mark - MobileGestalt（hook internal，非外层 MGCopyAnswer）
+
+// Gestalt 键 → 画像字段（仅覆盖字符串型标识；Data/Number 回落原值，避免类型不符崩溃）。
+static NSString *ss_mg_value(NSString *k) {
+    NSDictionary *map = @{
+        @"SerialNumber": @"deviceSerial", @"IOPlatformSerialNumber": @"deviceSerial",
+        @"UniqueDeviceID": @"udid", @"DeviceID": @"udid",
+        @"WifiAddress": @"wifiAddress", @"WiFiAddress": @"wifiAddress",
+        @"BluetoothAddress": @"blueAddress", @"BlueAddress": @"blueAddress",
+        @"HWModelStr": @"deviceBoard", @"DeviceBoard": @"deviceBoard", @"BoardId": @"deviceBoard",
+        @"ProductType": @"productType", @"MachineIdentifier": @"productType",
+        @"ProductVersion": @"productVersion", @"SystemVer": @"productVersion",
+        @"SystemVersion": @"productVersion",
+        @"DeviceName": @"deviceName",
+        @"RegionCode": @"regionCode", @"RegionInfo": @"regionCode",
+        @"Model": @"model", @"DeviceVariant": @"model",
+    };
+    NSString *f = map[k];
+    return f ? ss_field(f, nil) : nil;
+}
+
+static CFPropertyListRef (*orig_mg_internal)(CFStringRef property, uint32_t *outTypeCode);
+
+// MGCopyAnswer 是薄壳，前 8 字节为一条 AArch64 B 指令，跳转到 MGCopyAnswer_internal。
+static uint64_t ss_find_branch(const uint8_t *buf, size_t length) {
+    for (size_t i = 0; i + 4 <= length; i++) {
+        uint32_t x = *(uint32_t *)(buf + i);
+        if ((x & 0xFC000000u) == 0x14000000u) return i;
+    }
+    return 0;
+}
+
+static uint64_t ss_follow_branch(const uint8_t *buf, uint64_t branch) {
+    int64_t imm26 = (int32_t)(*(uint32_t *)(buf + branch) & 0x3FFFFFFu);
+    return branch + (imm26 << 2);
+}
+
+static CFPropertyListRef ss_mg_internal(CFStringRef property, uint32_t *outTypeCode) {
+    NSString *val = ss_mg_value((__bridge NSString *)property);
+    if (val.length) return (__bridge CFStringRef)val;
+    return orig_mg_internal(property, outTypeCode);
+}
+
+#pragma mark - 回退段（sysctl 索引式 / IORegistry / pvs IMP 补丁，待单独二分后恢复）
 
 #if 0
 static int (*orig_sysctl)(int *name, u_int namelen, void *oldp, size_t *oldlenp,
                           void *newp, size_t newlen);
 static CFTypeRef (*orig_ioreg_prop)(io_service_t entry, CFStringRef key,
                                     CFAllocatorRef allocator, UInt32 options);
-static CFTypeRef (*orig_mg_copy)(CFStringRef key);
 
 static int ss_hook_sysctl(int *name, u_int namelen, void *oldp, size_t *oldlenp,
                           void *newp, size_t newlen) {
@@ -323,60 +376,7 @@ static CFTypeRef ss_hook_ioreg_prop(io_service_t entry, CFStringRef key,
     if (val.length) return (__bridge CFTypeRef)val;
     return orig_ioreg_prop(entry, key, allocator, options);
 }
-
-// MGCopyAnswer 键 → 画像字段（仅覆盖字符串型标识；Data/Number 类回落原值，避免类型不符崩溃）。
-static NSString *ss_mg_value(NSString *k) {
-    NSDictionary *map = @{
-        @"SerialNumber": @"deviceSerial", @"IOPlatformSerialNumber": @"deviceSerial",
-        @"UniqueDeviceID": @"udid", @"DeviceID": @"udid",
-        @"WifiAddress": @"wifiAddress", @"WiFiAddress": @"wifiAddress",
-        @"BluetoothAddress": @"blueAddress", @"BlueAddress": @"blueAddress",
-        @"HWModelStr": @"deviceBoard", @"DeviceBoard": @"deviceBoard", @"BoardId": @"deviceBoard",
-        @"ProductType": @"productType", @"MachineIdentifier": @"productType",
-        @"ProductVersion": @"productVersion", @"SystemVer": @"productVersion",
-        @"SystemVersion": @"productVersion",
-        @"DeviceName": @"deviceName",
-        @"RegionCode": @"regionCode", @"RegionInfo": @"regionCode",
-        @"Model": @"model", @"DeviceVariant": @"model",
-    };
-    NSString *f = map[k];
-    return f ? ss_field(f, nil) : nil;
-}
-
-static CFTypeRef ss_hook_mg_copy(CFStringRef key) {
-    NSString *val = ss_mg_value((__bridge NSString *)key);
-    if (val.length) return (__bridge CFTypeRef)val;
-    return orig_mg_copy(key);
-}
 #endif
-
-static int ss_hook_sysctlbyname(const char *name, void *oldp, size_t *oldlenp,
-                                 void *newp, size_t newlen) {
-    int rc = orig_sysctlbyname(name, oldp, oldlenp, newp, newlen);
-    if (!oldp || !oldlenp || !name) return rc;
-    NSString *m = ss_spoof_machine();
-    if (!m.length) return rc;
-    // hw.machine 是对外机型型号；hw.model 为内部代号，画像未配套，保持原值不覆写。
-    if (strcmp(name, "hw.machine") == 0) {
-        const char *mv = m.UTF8String;
-        size_t ml = strlen(mv);
-        size_t n = ml < *oldlenp ? ml : *oldlenp;
-        memcpy(oldp, mv, n);
-        ((char *)oldp)[n] = '\0';
-        *oldlenp = n;
-    }
-    return rc;
-}
-
-static int ss_hook_uname(struct utsname *buf) {
-    int rc = orig_uname(buf);
-    NSString *m = ss_spoof_machine();
-    if (m.length && buf) {
-        strncpy(buf->machine, m.UTF8String, sizeof(buf->machine) - 1);
-        buf->machine[sizeof(buf->machine) - 1] = '\0';
-    }
-    return rc;
-}
 
 static void ss_install_c_hooks(void) {
     // 运行时加载 ElleKit 提供的 substrate 兼容层，编译期不链接，避免 @rpath 解析拒载。
@@ -410,40 +410,28 @@ static void ss_install_c_hooks(void) {
                    (void **)&orig_sysctlbyname);
     MSHookFunction((void *)&uname, (void *)ss_hook_uname, (void **)&orig_uname);
 
-    // 本轮先回退未在真机验证稳定的 C hook（sysctl 索引式 / IORegistry / MGCopyAnswer）：
-    // 真机探针显示其干扰原 UIDevice.model 内部读取导致 SIGABRT（relativeString 未识别）。
-    // 待单独二分定位类型/符号问题后再逐个恢复。
-#if 0
-    MSHookFunction((void *)&sysctl, (void *)ss_hook_sysctl, (void **)&orig_sysctl);
-    MSHookFunction((void *)&IORegistryEntryCreateCFProperty, (void *)ss_hook_ioreg_prop,
-                   (void **)&orig_ioreg_prop);
-
+    // MobileGestalt：解析 _MGCopyAnswer，前 8 字节 branch 跳转到 internal，hook internal。
     void *mg = dlopen("/usr/lib/libMobileGestalt.dylib", RTLD_NOW);
     if (mg) {
-        void *mgSym = dlsym(mg, "MGCopyAnswer");
+        void *mgSym = dlsym(mg, "_MGCopyAnswer");
+        if (!mgSym) mgSym = dlsym(mg, "MGCopyAnswer");
         if (mgSym) {
-            MSHookFunction(mgSym, (void *)ss_hook_mg_copy, (void **)&orig_mg_copy);
-            ss_probe("C-hook", @"MGCopyAnswer hooked");
+            const uint8_t *p = (const uint8_t *)mgSym;
+            uint64_t br = ss_find_branch(p, 8);
+            if (br) {
+                void *internal = (void *)(p + ss_follow_branch(p, br));
+                MSHookFunction(internal, (void *)ss_mg_internal, (void **)&orig_mg_internal);
+                ss_probe("C-hook", @"MGCopyAnswer_internal hooked");
+            } else {
+                ss_probe("C-hook", @"Gestalt internal branch not found");
+            }
         } else {
             ss_probe("C-hook", @"MGCopyAnswer symbol missing");
         }
     } else {
         ss_probe("C-hook", @"libMobileGestalt dlopen failed");
     }
-#endif
 
-#if 0
-    // NSProcessInfo.operatingSystemVersionString：IMP 级补丁在 arm64e 触发 SIGILL，已回退。
-    Method pvs = class_getInstanceMethod([NSProcessInfo class],
-                                        @selector(operatingSystemVersionString));
-    if (pvs) {
-        IMP pvsOrig = method_getImplementation(pvs);
-        MSHookFunction((void *)pvsOrig, (void *)repl_pvs, (void **)&orig_pvs);
-        ss_probe("C-hook", @"pvs IMP hooked");
-    } else {
-        ss_probe("C-hook", @"pvs method not found");
-    }
-#endif
     ss_probe("C-hook", [@"installed via " stringByAppendingString:[NSString stringWithUTF8String:resolved]]);
 }
 
@@ -512,6 +500,7 @@ static void ss_install_c_hooks(void) {
 @end
 
 @implementation NSTimeZone (SS)
+
 + (NSTimeZone *)ss_defaultTimeZone {
     NSString *tz = ss_field(@"timezone", nil);
     NSTimeZone *orig = [self ss_defaultTimeZone];
@@ -536,6 +525,7 @@ static void ss_install_c_hooks(void) {
 @end
 
 @implementation NSLocale (SS)
+
 + (NSLocale *)ss_currentLocale {
     NSString *lg = ss_field(@"language", nil);
     NSLocale *orig = [self ss_currentLocale];
@@ -567,7 +557,7 @@ static void ss_init(void) {
     ss_swizzle_class([NSLocale class], @selector(currentLocale), @selector(ss_currentLocale));
     ss_swizzle_class([NSLocale class], @selector(autoupdatingCurrentLocale), @selector(ss_autoupdatingCurrentLocale));
 
-    // 先安装 C 层 hook（含 pvs IMP 兜底），再主动读取验证。
+    // 先安装 C 层 hook，再主动读取验证。
     ss_install_c_hooks();
     ss_cmd_listen();
     ss_probe("profile", ss_profile().description ?: @"(nil)");
