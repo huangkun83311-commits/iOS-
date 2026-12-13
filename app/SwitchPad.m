@@ -82,7 +82,7 @@ static NSDictionary *loadRegistry(NSFileManager *fm) {
 
 #pragma mark - ViewController
 
-@interface PadViewController : UIViewController <WKScriptMessageHandler>
+@interface PadViewController : UIViewController <WKScriptMessageHandler, WKNavigationDelegate>
 @property (nonatomic, strong) WKWebView *webView;
 @end
 
@@ -96,6 +96,7 @@ static NSDictionary *loadRegistry(NSFileManager *fm) {
     cfg.userContentController = uc;
 
     self.webView = [[WKWebView alloc] initWithFrame:[UIScreen mainScreen].bounds configuration:cfg];
+    self.webView.navigationDelegate = self;
     self.webView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.view = self.webView;
 }
@@ -103,9 +104,28 @@ static NSDictionary *loadRegistry(NSFileManager *fm) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     NSURL *url = [[NSBundle mainBundle] URLForResource:@"index" withExtension:@"html"];
+    pad_diag([NSString stringWithFormat:@"bundle url=%@", url]);
     if (url) {
         [self.webView loadFileURL:url allowingReadAccessToURL:url.URLByDeletingLastPathComponent];
     }
+}
+
+#pragma mark - WebView navigation
+
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    pad_diag(@"web didFinish");
+    [webView evaluateJavaScript:@"JSON.stringify({title:document.title, len:document.body.innerHTML.length, loc:location.href, bodyDisplay:getComputedStyle(document.body).display})"
+             completionHandler:^(id v, NSError *e) {
+        pad_diag([NSString stringWithFormat:@"dom=%@", v]);
+    }];
+}
+
+- (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    pad_diag([NSString stringWithFormat:@"web didFailProvisional: %@", error.localizedDescription]);
+}
+
+- (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    pad_diag([NSString stringWithFormat:@"web didFail: %@", error.localizedDescription]);
 }
 
 #pragma mark - JS bridge
