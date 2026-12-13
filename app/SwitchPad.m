@@ -100,6 +100,8 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 @property (nonatomic, strong) NSArray<NSDictionary *> *backups;
 @property (nonatomic, copy) NSDictionary *account;
 @property (nonatomic, strong) UILabel *homeTarget;
+@property (nonatomic, strong) UILabel *devModel;
+@property (nonatomic, strong) UILabel *devOs;
 @property (nonatomic, strong) UILabel *statLabel;
 @property (nonatomic, strong) UIButton *tabHome, *tabBackup;
 @end
@@ -184,11 +186,11 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 
     UIView *dev = cardView();
     UILabel *devTitle = label(@"设备信息", 16, cText(), UIFontWeightSemibold);
-    UILabel *devModel = label(@"—", 14, cText(), UIFontWeightRegular);
-    UILabel *devOs = label(@"—", 14, cText(), UIFontWeightRegular);
+    self.devModel = label(@"—", 14, cText(), UIFontWeightRegular);
+    self.devOs = label(@"—", 14, cText(), UIFontWeightRegular);
     [dev addSubview:devTitle];
-    [dev addSubview:devModel];
-    [dev addSubview:devOs];
+    [dev addSubview:self.devModel];
+    [dev addSubview:self.devOs];
     [panel addSubview:dev];
 
     UIView *target = cardView();
@@ -237,13 +239,13 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
         [dev.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
         [devTitle.topAnchor constraintEqualToAnchor:dev.topAnchor constant:16],
         [devTitle.leadingAnchor constraintEqualToAnchor:dev.leadingAnchor constant:14],
-        [devModel.topAnchor constraintEqualToAnchor:devTitle.bottomAnchor constant:6],
-        [devModel.trailingAnchor constraintEqualToAnchor:dev.trailingAnchor constant:-14],
-        [devModel.leadingAnchor constraintEqualToAnchor:dev.leadingAnchor constant:14],
-        [devOs.topAnchor constraintEqualToAnchor:devModel.bottomAnchor constant:4],
-        [devOs.trailingAnchor constraintEqualToAnchor:dev.trailingAnchor constant:-14],
-        [devOs.leadingAnchor constraintEqualToAnchor:dev.leadingAnchor constant:14],
-        [devOs.bottomAnchor constraintEqualToAnchor:dev.bottomAnchor constant:-16],
+        [self.devModel.topAnchor constraintEqualToAnchor:devTitle.bottomAnchor constant:6],
+        [self.devModel.trailingAnchor constraintEqualToAnchor:dev.trailingAnchor constant:-14],
+        [self.devModel.leadingAnchor constraintEqualToAnchor:dev.leadingAnchor constant:14],
+        [self.devOs.topAnchor constraintEqualToAnchor:self.devModel.bottomAnchor constant:4],
+        [self.devOs.trailingAnchor constraintEqualToAnchor:dev.trailingAnchor constant:-14],
+        [self.devOs.leadingAnchor constraintEqualToAnchor:dev.leadingAnchor constant:14],
+        [self.devOs.bottomAnchor constraintEqualToAnchor:dev.bottomAnchor constant:-16],
 
         [target.topAnchor constraintEqualToAnchor:dev.bottomAnchor constant:12],
         [target.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
@@ -347,7 +349,10 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     }];
 }
 
-- (void)tabTap:(UIButton *)b { [self showPanel:b.tag]; }
+- (void)tabTap:(UIButton *)b {
+    if (b.tag < 2) { [self showPanel:b.tag]; }
+    else { [self placeholder:nil]; }
+}
 
 - (void)showPanel:(NSInteger)idx {
     self.homePanel.hidden = (idx != 0);
@@ -368,6 +373,9 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
             self.backups = list[@"profiles"] ?: @[];
             NSString *masked = self.account[@"masked"] ?: self.account[@"account"] ?: @"—";
             self.homeTarget.text = masked;
+            UIDevice *dev = [UIDevice currentDevice];
+            self.devModel.text = dev.model ?: @"—";
+            self.devOs.text = [NSString stringWithFormat:@"iOS %@", dev.systemVersion ?: @"—"];
             [self.table reloadData];
             self.statLabel.text = [NSString stringWithFormat:@"共 %lu 条备份 · 当前第 0 条",
                                    (unsigned long)self.backups.count];
