@@ -98,6 +98,8 @@ static NSDictionary *loadRegistry(NSFileManager *fm) {
     self.webView = [[WKWebView alloc] initWithFrame:[UIScreen mainScreen].bounds configuration:cfg];
     self.webView.navigationDelegate = self;
     self.webView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.webView.opaque = NO;
+    self.webView.backgroundColor = [UIColor colorWithRed:0.93 green:0.94 blue:0.96 alpha:1.0];
     self.view = self.webView;
 }
 
@@ -113,7 +115,7 @@ static NSDictionary *loadRegistry(NSFileManager *fm) {
 #pragma mark - WebView navigation
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
-    pad_diag(@"web didFinish");
+    pad_diag([NSString stringWithFormat:@"web didFinish bounds=%@", NSStringFromCGRect(webView.bounds)]);
     NSString *js = @"var h=document.getElementById('page-home');var r=h.getBoundingClientRect();JSON.stringify({homeDisplay:getComputedStyle(h).display,h:h.offsetHeight,w:h.offsetWidth,top:Math.round(r.top),scrollH:document.body.scrollHeight,text:(h.innerText||'').slice(0,40)})";
     [webView evaluateJavaScript:js completionHandler:^(id v, NSError *e) {
         pad_diag([NSString stringWithFormat:@"dom=%@", v]);
