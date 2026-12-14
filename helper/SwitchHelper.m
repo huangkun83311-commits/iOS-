@@ -1842,7 +1842,7 @@ static NSDictionary *cmdImport(NSString *name, NSString *file) {
     NSArray *top = [fm contentsOfDirectoryAtPath:tmp error:nil];
     if (!top.count) {
         sh([NSString stringWithFormat:@"rm -rf '%@'", tmp]);
-        helper_log([NSString stringWithFormat:@"import unpack failed %@ %@", file, r]);
+        helper_log([NSString stringWithFormat:@"import unpack failed %@", file]);
         return @{@"ok": @NO, @"msg": @"压缩包解不开（不是本工具导出的包？）"};
     }
 
