@@ -148,18 +148,13 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     ]];
 
     NSArray *panels = @[self.homePanel, self.backupPanel];
-    [panels enumerateObjectsUsingBlock:^(UIView *p, NSUInteger i, BOOL *stop) {
+    for (UIView *p in panels) {
         [p.leadingAnchor constraintEqualToAnchor:self.scroll.leadingAnchor constant:14].active = YES;
         [p.trailingAnchor constraintEqualToAnchor:self.scroll.trailingAnchor constant:-14].active = YES;
         [p.widthAnchor constraintEqualToAnchor:self.scroll.widthAnchor constant:-28].active = YES;
-        if (i == 0) {
-            [p.topAnchor constraintEqualToAnchor:self.scroll.topAnchor constant:12].active = YES;
-        } else {
-            UIView *prev = panels[i-1];
-            [p.topAnchor constraintEqualToAnchor:prev.bottomAnchor constant:12].active = YES;
-        }
+        [p.topAnchor constraintEqualToAnchor:self.scroll.topAnchor constant:12].active = YES;
         [p.bottomAnchor constraintEqualToAnchor:self.scroll.bottomAnchor constant:-12].active = YES;
-    }];
+    }
 
     [self buildTabBar];
 
@@ -170,7 +165,7 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     [self.spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor].active = YES;
     [self.spinner.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor].active = YES;
 
-    [self showPanel:0];
+    [self showPanel:1];
 }
 
 - (UIView *)buildHome {
