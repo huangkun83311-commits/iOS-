@@ -644,18 +644,13 @@ static NSDictionary *cmdDelete(NSString *name) {
 static NSDictionary *cmdReset(void) {
     NSString *dir = resolveDataDir();
     if (!dir) return @{@"ok": @NO, @"msg": @"未找到目标容器"};
-    NSDictionary *acc = readAccount(dir);
-    BOOL hadSession = [(acc[@"loggedIn"] ?: @NO) boolValue]
-        || [acc[@"account"] length] || [acc[@"masked"] length];
     NSString *backedUp = @"";
-    // 隐私清理：先把当前会话留底成一条环境包（进备份记录，可随时切回），再清空当前环境。
-    if (hadSession) {
-        NSDictionary *b = cmdBackup(@"");
-        if ([b[@"ok"] boolValue]) {
-            backedUp = b[@"profile"][@"name"] ?: @"";
-        } else {
-            helper_log([NSString stringWithFormat:@"reset 留底备份失败: %@", b[@"msg"] ?: @""]);
-        }
+    // 隐私清理：先把当前环境留底成一条环境包（进备份记录，可随时切回），再清空当前环境。
+    NSDictionary *b = cmdBackup(@"");
+    if ([b[@"ok"] boolValue]) {
+        backedUp = b[@"profile"][@"name"] ?: @"";
+    } else {
+        helper_log([NSString stringWithFormat:@"reset 留底备份失败: %@", b[@"msg"] ?: @""]);
     }
     killApp();
     wipeContainer(dir);
