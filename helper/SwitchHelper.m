@@ -126,7 +126,10 @@ static NSString *resolveDataDir(void) {
 static BOOL looksLikePhone(NSString *s) {
     if (s.length != 11) return NO;
     NSCharacterSet *digits = [NSCharacterSet decimalDigitCharacterSet];
-    return [s rangeOfCharacterFromSet:digits.invertedSet].location == NSNotFound && [s hasPrefix:@"1"];
+    if ([s rangeOfCharacterFromSet:digits.invertedSet].location != NSNotFound) return NO;
+    // 只认 13x–19x 的号段，避免把 10086xxx 这类服务号/缓存串当成手机号。
+    unichar c = [s characterAtIndex:1];
+    return [s hasPrefix:@"1"] && c >= '3' && c <= '9';
 }
 
 // 按 metadata 标识解析目标 APP 的 App Group 共享容器目录（UUID 随重装可能变化，故动态匹配）。
@@ -240,8 +243,17 @@ static NSDictionary *readAccount(NSString *dir) {
     }
 
     if (![info[@"account"] length]) {
+        int scannedCount = 0;
         for (NSString *n in names) {
             if (!n.length || ![n hasSuffix:@".plist"]) continue;
+            NSString *low = n.lowercaseString;
+            // 缓存类 plist 里全是推送/短彩信里的服务号，扫它只会扫出假号。
+            if ([low containsString:@"cache"] || [low containsString:@"group."]) continue;
+            if (!([low containsString:@"10086"] || [low containsString:@"cmcc"] ||
+                  [low containsString:@"china"] || [low containsString:@"user"] ||
+                  [low containsString:@"account"] || [low containsString:@"login"])) continue;
+            if (scannedCount >= 8) break;
+            scannedCount++;
             NSDictionary *pl = readPlistFile([prefsDir stringByAppendingPathComponent:n], NULL);
             if (!pl) continue;
             [scanned addObject:n];
@@ -1070,12 +1082,27 @@ static NSDictionary *handleCommand(NSDictionary *req) {
     helper_log([NSString stringWithFormat:@"recv cmd=%@ name=%@", cmd, name]);
     if ([cmd isEqualToString:@"current"]) {
         NSString *dir = resolveDataDir();
-        NSDictionary *acc = readAccount(dir);
+        NSMutableDictionary *acc = [readAccount(dir) mutableCopy];
+        NSMutableDictionary *regc = loadRegistry();
+        NSString *act = regc[@"active"] ?: @"";
+        // 第二个号的号码有时不落在 Preferences 里（只在服务端/钥匙串），
+        // 这时候回落到这个环境包备份时记下的号码，界面才不会显示“取不到账号”。
+        if (![acc[@"account"] length] && act.length) {
+            for (NSDictionary *p in regc[@"profiles"]) {
+                if ([p[@"name"] isEqualToString:act]) {
+                    acc[@"account"] = p[@"phone"] ?: @"";
+                    acc[@"masked"] = p[@"masked"] ?: @"";
+                    acc[@"loggedIn"] = p[@"loggedIn"] ?: @([p[@"phone"] length] > 0);
+                    acc[@"fromProfile"] = @YES;
+                    break;
+                }
+            }
+        }
         // 画像缺失时兜底派生一份（已有值保留）；dylib 下次拉起即可读取。
         NSDictionary *profile = ensureProfile(dir, acc[@"account"] ?: @"");
         NSMutableDictionary *resp = [@{@"ok": @YES, @"account": acc} mutableCopy];
         if (profile.count) resp[@"profile"] = profile;
-        resp[@"active"] = loadRegistry()[@"active"] ?: @"";
+        resp[@"active"] = act;
         return [resp copy];
     } else if ([cmd isEqualToString:@"list"]) {
         NSMutableDictionary *reg = loadRegistry();

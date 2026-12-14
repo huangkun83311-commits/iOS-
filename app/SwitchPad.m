@@ -131,6 +131,13 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     self.view.backgroundColor = cBg();
     [self buildLayout];
     [self refresh];
+    // 常驻轮询调试请求通道：不用重启壳，SSH 写个文件就能触发命令并拿到耗时。
+    [NSTimer scheduledTimerWithTimeInterval:2.0 target:self selector:@selector(autoRunTick)
+                                   userInfo:nil repeats:YES];
+}
+
+- (void)autoRunTick {
+    [self autoRunIfRequested];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
