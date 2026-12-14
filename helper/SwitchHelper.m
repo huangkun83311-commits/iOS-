@@ -1248,6 +1248,29 @@ static void runSelfTest(void) {
     helper_log([NSString stringWithFormat:@"selftest delete=%@ profiles_after=%lu", d, (unsigned long)n2]);
 }
 
+// 文件触发通道：SSH 往 /var/mobile/Switcher/run_cmd.json 写一条请求就能跑命令，
+// 结果落到 run_cmd.result。省得为了压测/排障去点界面，也不必拉起任何 App。
+static void startFileTrigger(void) {
+    dispatch_queue_t q = dispatch_queue_create("switcher.file", DISPATCH_QUEUE_SERIAL);
+    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), 1 * NSEC_PER_SEC, 0);
+    dispatch_source_set_event_handler(t, ^{
+        NSString *p = [kSwitchRoot stringByAppendingPathComponent:@"run_cmd.json"];
+        NSData *d = [NSData dataWithContentsOfFile:p];
+        if (!d) return;
+        [[NSFileManager defaultManager] removeItemAtPath:p error:nil];
+        id o = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+        if (![o isKindOfClass:NSDictionary.class]) return;
+        NSDate *t0 = [NSDate date];
+        NSDictionary *resp = handleCommand(o);
+        helper_log([NSString stringWithFormat:@"filecmd %@ cost=%.2fs resp=%@",
+                    o[@"cmd"] ?: @"?", [[NSDate date] timeIntervalSinceDate:t0], resp]);
+        NSData *out = [NSJSONSerialization dataWithJSONObject:(resp ?: @{}) options:0 error:nil];
+        if (out) [out writeToFile:[kSwitchRoot stringByAppendingPathComponent:@"run_cmd.result"] atomically:YES];
+    });
+    dispatch_resume(t);
+}
+
 int main(int argc, char *argv[]) {
     @autoreleasepool {
         setenv("PATH", "/var/jb/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin", 1);
@@ -1273,6 +1296,7 @@ int main(int argc, char *argv[]) {
         ensureProfile(dir, acc[@"account"] ?: @"");
         helper_log([NSString stringWithFormat:@"started dir=%@ account=%@ masked=%@",
                     dir ?: @"(nil)", acc[@"account"] ?: @"", acc[@"masked"] ?: @""]);
+        startFileTrigger();
         startServer();
     }
     return 0;
