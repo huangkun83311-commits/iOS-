@@ -806,9 +806,10 @@ int main(int argc, char *argv[]) {
             NSData *reqData = [NSString stringWithUTF8String:argv[2]].dataUsingEncoding(NSUTF8StringEncoding);
             id req = reqData ? [NSJSONSerialization JSONObjectWithData:reqData options:0 error:nil] : nil;
             NSDictionary *resp = [req isKindOfClass:[NSDictionary class]]
-                ? handleCommand(req) : @{@"ok": @NO, @"msg": @"请求不是合法 JSON"};
+                ? handleCommand((NSDictionary *)req) : @{@"ok": @NO, @"msg": @"请求不是合法 JSON"};
             NSData *out = [NSJSONSerialization dataWithJSONObject:resp options:NSJSONWritingPrettyPrinted error:nil];
-            printf("%s\n", out.UTF8String ?: "{}");
+            if (out) fwrite(out.bytes, 1, out.length, stdout);
+            printf("\n");
             return 0;
         }
         NSString *dir = resolveDataDir();
