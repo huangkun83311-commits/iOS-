@@ -265,6 +265,21 @@ static void ss_cmd_listen(void) {
     dispatch_resume(ss_cmd_timer);
 }
 
+// 助手还原时若目标 App 并未运行，会留下 keychain_pending 标记。这里不主动做任何事，
+// 只在用户自己打开 App、注入层随进程加载时补做一次钥匙串导入。
+static void ss_pending_keychain_import(void) {
+    NSString *dir = ss_dir();
+    NSString *flag = [dir stringByAppendingPathComponent:@"keychain_pending"];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:flag]) return;
+    @try {
+        kc_import(dir);
+        ss_probe("keychain-import", @"pending applied");
+    } @catch (NSException *e) {
+        ss_probe("keychain-import", e.reason ?: @"exception");
+    }
+    [[NSFileManager defaultManager] removeItemAtPath:flag error:nil];
+}
+
 #pragma mark - C 层 hook（sysctlbyname / uname）
 
 static int (*orig_sysctlbyname)(const char *name, void *oldp, size_t *oldlenp,
@@ -608,6 +623,9 @@ static void ss_init(void) {
     // 先安装 C 层 hook，再主动读取验证。
     ss_install_c_hooks();
     ss_cmd_listen();
+    // 等进程自身初始化完成再补钥匙串，避免与 App 启动抢跑。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ ss_pending_keychain_import(); });
     ss_probe("profile", ss_profile().description ?: @"(nil)");
 
     @autoreleasepool {

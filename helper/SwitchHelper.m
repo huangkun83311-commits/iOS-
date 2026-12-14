@@ -723,60 +723,10 @@ static void killApp(void) {
     }
 }
 
-// 动态解析目标 APP 的可执行路径（Bundle UUID 随重装可能变化，glob 匹配可执行名）。
-static NSString *resolveBundleExec(void) {
-    NSString *out = sh_out([NSString stringWithFormat:
-        @"ls -1 /var/containers/Bundle/Application/*/%@.app/%@ 2>/dev/null | head -1",
-        kExecName, kExecName]);
-    NSString *t = [out stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    return t.length ? t : nil;
-}
-
-static void launchApp(void) {
-    // 优先 SpringBoard 标准通道：实测可常驻，ElleKit 按 Filter 自动注入。
-    sh([NSString stringWithFormat:@"uiopen --bundleid %@", kBundleId]);
-    for (int i = 0; i < 4; i++) {
-        usleep(500 * 1000);
-        if (appRunning()) { helper_log(@"launchApp uiopen ok"); return; }
-    }
-    // uiopen 未拉起，再 fork+exec 兜底（带注入环境）。
-    NSString *exec = resolveBundleExec();
-    helper_log([NSString stringWithFormat:@"launchApp fallback exec=%@", exec ?: @"(nil)"]);
-    if (exec.length == 0) return;
-    pid_t pid = fork();
-    if (pid < 0) {
-        helper_log(@"launchApp fork failed");
-        sh([NSString stringWithFormat:@"uiopen --bundleid %@", kBundleId]);
-        return;
-    }
-    if (pid == 0) {
-        setenv("DYLD_INSERT_LIBRARIES", [kDylibPath UTF8String], 1);
-        execl([exec UTF8String], [[exec lastPathComponent] UTF8String], (char *)NULL);
-        _exit(127);
-    }
-    int status = 0;
-    waitpid(pid, &status, WNOHANG);
-    helper_log([NSString stringWithFormat:@"launchApp fallback child pid=%d exit=%d", pid,
-                WIFEXITED(status) ? WEXITSTATUS(status) : -1]);
-}
-
+// 只读探测：目标 App 此刻是否在运行。助手绝不主动拉起它，只在自己的容器/文件上作业。
 static BOOL appRunning(void) {
     NSString *ps = sh_out([NSString stringWithFormat:@"ps -e -o comm= 2>/dev/null | grep -x '%@'", kExecName]);
     return ps.length > 0;
-}
-
-// 拉起目标进程并等待注入层命令监听就绪（constructor 注入即起监听）。
-static void ensureAppReady(void) {
-    BOOL wasRunning = appRunning();
-    if (!wasRunning) launchApp();
-    for (int i = 0; i < 6; i++) {
-        usleep(500 * 1000);
-        if (appRunning()) {
-            helper_log([NSString stringWithFormat:@"ensureAppReady running=%d (was=%d)", 1, wasRunning]);
-            return;
-        }
-    }
-    helper_log([NSString stringWithFormat:@"ensureAppReady running=0 (was=%d)", wasRunning]);
 }
 
 #pragma mark - 快照操作
@@ -815,13 +765,13 @@ static NSDictionary *cmdBackup(NSString *name) {
     // 先补齐/固定画像（已有值保留），随容器一起打包；钥匙串由注入层在进程内导出。
     NSDictionary *profile = ensureProfile(dir, acc[@"account"] ?: @"");
 
-    // 进程仍在运行时，通知注入层把本 group 凭证导出到 .session/keychain.json。
-    ensureAppReady();
-    NSDictionary *kcExp = helper_dispatch(dir, @"export-keychain");
-    if (kcExp) helper_log([NSString stringWithFormat:@"backup keychain export ok=%@ count=%@",
-                           kcExp[@"ok"] ?: @"?", kcExp[@"count"] ?: @"?"]);
-
-    killApp();
+    // 助手只搬自己的东西：不拉起目标 App。若它恰好正在运行，顺手让它把 group 凭证导出到
+    // .session/keychain.json；没在运行就跳过，不干扰用户。
+    if (appRunning() && helper_dispatch(dir, @"export-keychain") == nil) {
+        helper_log(@"backup keychain export timeout (app running)");
+    } else if (!appRunning()) {
+        helper_log(@"backup keychain export skipped (app not running)");
+    }
     NSString *staging = [kStagingDir stringByAppendingPathComponent:name];
     NSString *pdir = [kProfileDir stringByAppendingPathComponent:name];
     sh([NSString stringWithFormat:@"rm -rf '%@' && mkdir -p '%@'", staging, staging]);
@@ -899,6 +849,7 @@ static NSDictionary *cmdRestore(NSString *name) {
     NSString *dir = resolveDataDir();
     if (!dir) return @{@"ok": @NO, @"msg": @"未找到目标容器"};
 
+    // 只是让目标进程停下，避免它把内存数据回写覆盖刚解开的容器；全程不拉起、不跳转。
     killApp();
     wipeContainer(dir);
 
@@ -922,15 +873,23 @@ static NSDictionary *cmdRestore(NSString *name) {
     sh([NSString stringWithFormat:@"chown -R %d:%d '%@'", kMobileUid, kMobileGid, dir]);
     NSDictionary *profile = prof[@"profile"];
     if ([profile isKindOfClass:[NSDictionary class]]) writeProfileJSON(dir, profile);
-    ensureAppReady();
 
-    // 通知注入层在目标进程内导入钥匙串（SecItem 导回本 group 凭证）。
-    NSDictionary *kc = helper_dispatch(dir, @"import-keychain");
-    if (kc && ![kc[@"ok"] boolValue]) {
-        helper_log([NSString stringWithFormat:@"restore keychain import: %@", kc[@"msg"] ?: @""]);
+    // 钥匙串只被动处理：进程在跑就当场导回；没跑就留 pending 标记，
+    // 等用户自己下次打开 App 时由注入层补导入。助手不拉起、不弹窗、不结束应用。
+    NSString *flag = [dir stringByAppendingPathComponent:@"Documents/.session/keychain_pending"];
+    if (appRunning()) {
+        NSDictionary *kc = helper_dispatch(dir, @"import-keychain");
+        if (kc && ![kc[@"ok"] boolValue]) {
+            helper_log([NSString stringWithFormat:@"restore keychain import: %@", kc[@"msg"] ?: @""]);
+        }
+        sh([NSString stringWithFormat:@"rm -f '%@'", flag]);
+    } else {
+        sh([NSString stringWithFormat:@"mkdir -p '%@'", [flag stringByDeletingLastPathComponent]]);
+        sh([NSString stringWithFormat:@"echo '%@' > '%@'", name, flag]);
+        sh([NSString stringWithFormat:@"chown -R %d:%d '%@'", kMobileUid, kMobileGid,
+            [flag stringByDeletingLastPathComponent]]);
+        helper_log(@"restore keychain import deferred to next app launch");
     }
-    // 还原完成后不保留前台进程，避免操作结束自动弹出目标应用。
-    killApp();
 
     NSDictionary *acc = readAccount(dir);
     reg[@"active"] = name;
@@ -970,6 +929,7 @@ static NSDictionary *cmdReset(void) {
     } else {
         helper_log([NSString stringWithFormat:@"reset 留底备份失败: %@", b[@"msg"] ?: @""]);
     }
+    // 清理同样只停不拉：结束进程后直接清容器，不打开、不跳转目标应用。
     killApp();
     wipeContainer(dir);
     NSMutableDictionary *reg = loadRegistry();
@@ -1033,8 +993,6 @@ static NSDictionary *handleCommand(NSDictionary *req) {
         return cmdReset();
     } else if ([cmd isEqualToString:@"kill"]) {
         killApp(); return @{@"ok": @YES, @"msg": @"已结束目标应用"};
-    } else if ([cmd isEqualToString:@"launch"]) {
-        launchApp(); return @{@"ok": @YES, @"msg": @"已拉起目标应用"};
     }
     return @{@"ok": @NO, @"msg": [NSString stringWithFormat:@"未知命令 %@", cmd]};
 }
