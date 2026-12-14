@@ -1625,6 +1625,7 @@ static NSDictionary *cmdExport(NSArray *names, NSString *destDir) {
                     kProfileDir, out, list]);
         size = [[[NSFileManager defaultManager] attributesOfItemAtPath:out error:nil] fileSize];
         done = size > 0 && [r containsString:@"rc=0"];
+        [fm removeItemAtPath:gzp error:nil];   // 别留一个 0 字节的 .tar.gz 误导人
         helper_log([NSString stringWithFormat:@"export gzip 不可用，改打 tar：%@", r]);
     }
     helper_log([NSString stringWithFormat:@"export %lu 条 -> %@ ok=%d size=%llu %.2fs",

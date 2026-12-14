@@ -128,6 +128,17 @@ static NSString *fmtSize(unsigned long long b) {
     return [NSString stringWithFormat:@"%.0f MB", b / 1000000.0];
 }
 
+// 备份名大多是 2026-12-14-19-30-39 这种时间戳，界面上显示成 12-14 19:30 更好认；
+// 「新环境-N」「导入的名字」原样显示。
+static NSString *prettyName(NSString *name) {
+    if (![name isKindOfClass:NSString.class] || !name.length) return @"全新环境";
+    NSArray *p = [name componentsSeparatedByString:@"-"];
+    if (p.count >= 5 && p[0].length == 4) {
+        return [NSString stringWithFormat:@"%@-%@ %@:%@", p[1], p[2], p[3], p[4]];
+    }
+    return name;
+}
+
 @interface RootVC : UIViewController <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, UIDocumentPickerDelegate>
 @property (nonatomic, strong) UIScrollView *scroll;
 @property (nonatomic, strong) UIView *homePanel;
@@ -871,9 +882,9 @@ static NSString *fmtSize(unsigned long long b) {
     NSString *phone = self.account[@"account"] ?: @"";
     NSString *envName = self.activeName.length ? self.activeName : @"全新环境";
     if (phone.length) {
-        self.envLabel.text = [NSString stringWithFormat:@"%@ · %@", envName, masked.length ? masked : phone];
+        self.envLabel.text = [NSString stringWithFormat:@"%@ · %@", prettyName(envName), masked.length ? masked : phone];
     } else {
-        self.envLabel.text = [NSString stringWithFormat:@"%@ · 未登录", envName];
+        self.envLabel.text = [NSString stringWithFormat:@"%@ · 未登录", prettyName(envName)];
     }
 
     NSString *ip = sys[@"ip"] ?: @"";
@@ -1033,12 +1044,14 @@ static NSString *fmtSize(unsigned long long b) {
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     NSString *name = p[@"name"] ?: @"";
     NSString *sub = p[@"masked"] ?: p[@"phone"] ?: tName;
-    cell.textLabel.text = name;
+    cell.textLabel.text = prettyName(name);
     cell.textLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
     BOOL isActive = [name isEqualToString:self.activeName];
     BOOL picked = [self.picked containsObject:name];
     cell.textLabel.textColor = (isActive || picked) ? cBlue() : cText();
-    cell.detailTextLabel.text = isActive ? [NSString stringWithFormat:@"%@ · 当前使用", sub] : sub;
+    NSString *tail = [prettyName(name) isEqualToString:name] ? @"" : [NSString stringWithFormat:@" · %@", name];
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@%@%@", sub, tail,
+                                 isActive ? @" · 当前使用" : @""];
     cell.detailTextLabel.textColor = cSub();
     cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
     if (self.picked.count) {                       // 多选态：显示勾选
