@@ -14,3 +14,7 @@ ci*/
 *.deb
 export_test/
 shot_*.png
+
+merged/
+packaging/out/
+.merge_work/
