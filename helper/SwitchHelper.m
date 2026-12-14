@@ -18,6 +18,7 @@
 static NSString * const kBundleId   = @"cn.10086.app";
 static NSString * const kExecName   = @"ChinaMobile";
 static void helper_log(NSString *msg);
+static BOOL appRunning(void);
 static NSString * const kSwitchRoot = @"/var/mobile/Switcher";
 static NSString * const kProfileDir = @"/var/mobile/Switcher/profiles";
 static NSString * const kStagingDir = @"/var/mobile/Switcher/.staging";
@@ -422,13 +423,16 @@ static NSString *resolveBundleExec(void) {
 }
 
 static void launchApp(void) {
-    NSString *exec = resolveBundleExec();
-    helper_log([NSString stringWithFormat:@"launchApp resolveExec=%@", exec ?: @"(nil)"]);
-    if (exec.length == 0) {
-        // 兜底：解析不到可执行时退回 SpringBoard 启动通道。
-        sh([NSString stringWithFormat:@"uiopen --bundleid %@", kBundleId]);
-        return;
+    // 优先 SpringBoard 标准通道：实测可常驻，ElleKit 按 Filter 自动注入。
+    sh([NSString stringWithFormat:@"uiopen --bundleid %@", kBundleId]);
+    for (int i = 0; i < 4; i++) {
+        usleep(500 * 1000);
+        if (appRunning()) { helper_log(@"launchApp uiopen ok"); return; }
     }
+    // uiopen 未拉起，再 fork+exec 兜底（带注入环境）。
+    NSString *exec = resolveBundleExec();
+    helper_log([NSString stringWithFormat:@"launchApp fallback exec=%@", exec ?: @"(nil)"]);
+    if (exec.length == 0) return;
     pid_t pid = fork();
     if (pid < 0) {
         helper_log(@"launchApp fork failed");
@@ -436,15 +440,13 @@ static void launchApp(void) {
         return;
     }
     if (pid == 0) {
-        // 子进程保持 root 身份拉起（与实测可常驻的手动 fork 环境一致），注入 dylib 后常驻；
-        // 父进程不 wait，交由 init 收养。容器文件属主 mobile，root 可正常读写。
         setenv("DYLD_INSERT_LIBRARIES", [kDylibPath UTF8String], 1);
         execl([exec UTF8String], [[exec lastPathComponent] UTF8String], (char *)NULL);
         _exit(127);
     }
     int status = 0;
     waitpid(pid, &status, WNOHANG);
-    helper_log([NSString stringWithFormat:@"launchApp child pid=%d exit=%d", pid,
+    helper_log([NSString stringWithFormat:@"launchApp fallback child pid=%d exit=%d", pid,
                 WIFEXITED(status) ? WEXITSTATUS(status) : -1]);
 }
 
