@@ -203,7 +203,7 @@ static NSData *sh_raw(NSString *cmd) {
 static NSDictionary *readPlistFile(NSString *path, NSString **diag) {
     // 文件访问由 shell 子进程完成：主进程受 EPERM 限制打不开其它容器，
     // 子进程可正常读取，主进程只在内存里解析 plist。
-    NSData *d = sh_raw([NSString stringWithFormat:@"cat '%@'", path]);
+    NSData *d = sh_raw([NSString stringWithFormat:@"cat '%@' 2>/dev/null", path]);
     if (!d) { if (diag) *diag = @"cat_nil"; return nil; }
     if (diag) *diag = [NSString stringWithFormat:@"bytes=%lu", (unsigned long)d.length];
     NSError *err = nil;
@@ -306,7 +306,7 @@ static NSString *profilePath(NSString *dir) {
 }
 
 static NSDictionary *readProfileJSON(NSString *dir) {
-    NSData *d = sh_raw([NSString stringWithFormat:@"cat '%@'", profilePath(dir)]);
+    NSData *d = sh_raw([NSString stringWithFormat:@"cat '%@' 2>/dev/null", profilePath(dir)]);
     if (!d) return nil;
     NSError *err = nil;
     id o = [NSJSONSerialization JSONObjectWithData:d options:0 error:&err];
@@ -1067,7 +1067,7 @@ static void saveRegistry(NSDictionary *reg) {
 
 // 与目标进程内注入层的命令文件握手：写 cmd.json，轮询匹配 token 的 result.json。
 static NSDictionary *readCmdResult(NSString *dir) {
-    NSData *d = sh_raw([NSString stringWithFormat:@"cat '%@'", [dir stringByAppendingPathComponent:kRelCmdResult]]);
+    NSData *d = sh_raw([NSString stringWithFormat:@"cat '%@' 2>/dev/null", [dir stringByAppendingPathComponent:kRelCmdResult]]);
     if (!d) return nil;
     NSError *err = nil;
     id o = [NSJSONSerialization JSONObjectWithData:d options:0 error:&err];
