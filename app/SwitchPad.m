@@ -408,7 +408,8 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
             self.devOs.text = [NSString stringWithFormat:@"iOS %@", osVer ?: @"—"];
             [self.table reloadData];
             if (self.backups.count == 0) {
-                UILabel *empty = [[UILabel alloc] init];
+                UILabel *empty = [[UILabel alloc] initWithFrame:self.table.bounds];
+                empty.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
                 empty.text = @"暂无备份记录\n点击「＋ 备份当前」留存当前环境";
                 empty.textColor = cSub();
                 empty.textAlignment = NSTextAlignmentCenter;
