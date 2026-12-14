@@ -165,7 +165,7 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     [self.spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor].active = YES;
     [self.spinner.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor].active = YES;
 
-    [self showPanel:1];
+    [self showPanel:0];
 }
 
 - (UIView *)buildHome {
