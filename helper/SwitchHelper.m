@@ -395,7 +395,7 @@ static NSDictionary *helper_dispatch(NSString *dir, NSString *action) {
     sh([NSString stringWithFormat:@"rm -f '%@'", resPath]);
 
     NSDictionary *result = nil;
-    for (int i = 0; i < 24; i++) {  // 最多约 12 秒
+    for (int i = 0; i < 8; i++) {  // 最多约 4 秒，超时不阻塞主流程
         usleep(500 * 1000);
         NSDictionary *r = readCmdResult(dir);
         if (r && [r[@"token"] isEqualToString:token]) { result = r; break; }
@@ -459,7 +459,7 @@ static BOOL appRunning(void) {
 static void ensureAppReady(void) {
     BOOL wasRunning = appRunning();
     if (!wasRunning) launchApp();
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 6; i++) {
         usleep(500 * 1000);
         if (appRunning()) {
             helper_log([NSString stringWithFormat:@"ensureAppReady running=%d (was=%d)", 1, wasRunning]);
@@ -490,6 +490,7 @@ static NSString *timestampName(void) {
 }
 
 static NSDictionary *cmdBackup(NSString *name) {
+    NSDate *t0 = [NSDate date];
     NSString *dir = resolveDataDir();
     if (!dir) return @{@"ok": @NO, @"msg": @"未找到目标容器"};
     NSDictionary *acc = readAccount(dir);
@@ -573,10 +574,12 @@ static NSDictionary *cmdBackup(NSString *name) {
     reg[@"active"] = name;
     saveRegistry(reg);
 
+    helper_log([NSString stringWithFormat:@"backup done total=%.2fs", [[NSDate date] timeIntervalSinceDate:t0]]);
     return @{@"ok": @YES, @"msg": [NSString stringWithFormat:@"已备份 %@", name], @"profile": meta};
 }
 
 static NSDictionary *cmdRestore(NSString *name) {
+    NSDate *t0 = [NSDate date];
     NSMutableDictionary *reg = loadRegistry();
     NSDictionary *prof = nil;
     for (NSDictionary *p in reg[@"profiles"]) {
@@ -616,6 +619,8 @@ static NSDictionary *cmdRestore(NSString *name) {
     if (kc && ![kc[@"ok"] boolValue]) {
         helper_log([NSString stringWithFormat:@"restore keychain import: %@", kc[@"msg"] ?: @""]);
     }
+    // 还原完成后不保留前台进程，避免操作结束自动弹出目标应用。
+    killApp();
 
     NSDictionary *acc = readAccount(dir);
     reg[@"active"] = name;
@@ -624,6 +629,7 @@ static NSDictionary *cmdRestore(NSString *name) {
         @"msg": [NSString stringWithFormat:@"已还原 %@", name],
         @"account": acc} mutableCopy];
     if (profile) resp[@"profile"] = profile;
+    helper_log([NSString stringWithFormat:@"restore done total=%.2fs", [[NSDate date] timeIntervalSinceDate:t0]]);
     return [resp copy];
 }
 

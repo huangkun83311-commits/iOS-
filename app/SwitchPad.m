@@ -283,14 +283,6 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     self.statLabel = label(@"共 0 条备份 · 当前第 0 条", 14, cSub(), UIFontWeightRegular);
     [panel addSubview:self.statLabel];
 
-    UIButton *add = [UIButton buttonWithType:UIButtonTypeSystem];
-    [add setTitle:@"＋ 备份当前" forState:UIControlStateNormal];
-    [add setTitleColor:cOrange() forState:UIControlStateNormal];
-    add.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
-    add.translatesAutoresizingMaskIntoConstraints = NO;
-    [add addTarget:self action:@selector(doBackup) forControlEvents:UIControlEventTouchUpInside];
-    [panel addSubview:add];
-
     self.table = [[UITableView alloc] init];
     self.table.translatesAutoresizingMaskIntoConstraints = NO;
     self.table.dataSource = self;
@@ -302,8 +294,6 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     [NSLayoutConstraint activateConstraints:@[
         [self.statLabel.topAnchor constraintEqualToAnchor:panel.topAnchor constant:14],
         [self.statLabel.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:4],
-        [add.centerYAnchor constraintEqualToAnchor:self.statLabel.centerYAnchor],
-        [add.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-4],
         [self.table.topAnchor constraintEqualToAnchor:self.statLabel.bottomAnchor constant:12],
         [self.table.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
         [self.table.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
@@ -396,8 +386,7 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
             self.account = cur[@"account"] ?: @{};
             self.backups = list[@"profiles"] ?: @[];
             self.activeName = list[@"active"] ?: cur[@"active"] ?: @"";
-            NSString *masked = self.account[@"masked"] ?: self.account[@"account"] ?: @"—";
-            self.homeTarget.text = masked;
+            self.homeTarget.text = @"目标应用 · 已就绪";
             UIDevice *dev = [UIDevice currentDevice];
             NSDictionary *prof = cur[@"profile"] ?: @{};
             NSString *model = prof[@"productType"] ?: dev.model;
@@ -441,17 +430,6 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 - (void)toast:(NSString *)msg {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"提示" message:msg preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:a animated:YES completion:nil];
-}
-
-- (void)doBackup {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"备份当前账号" message:@"名称留空则用时间戳" preferredStyle:UIAlertControllerStyleAlert];
-    [a addTextFieldWithConfigurationHandler:^(UITextField *t) { t.placeholder = @"YYYY-MM-DD-HH-mm-ss"; }];
-    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"备份" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull act) {
-        NSString *name = a.textFields.firstObject.text ?: @"";
-        [self runCommand:@{@"cmd": @"backup", @"name": name}];
-    }]];
     [self presentViewController:a animated:YES completion:nil];
 }
 
