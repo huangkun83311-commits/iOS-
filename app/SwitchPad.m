@@ -220,6 +220,22 @@ static NSString *prettyName(NSString *name) {
     // 启动一律落在主界面：早前调试用的“自动进设置页”标记也一并清掉。
     NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
     [[NSFileManager defaultManager] removeItemAtPath:[doc stringByAppendingPathComponent:@"open_settings"] error:nil];
+    // 调试钩子：SSH 写 Documents/start_tab（1=备份页 10=备份页+导出二级页 11=导入二级页），
+    // 真机上不用手点也能把指定页面拉起来截图。
+    NSString *tabPath = [doc stringByAppendingPathComponent:@"start_tab"];
+    NSString *tab = [NSString stringWithContentsOfFile:tabPath encoding:NSUTF8StringEncoding error:nil];
+    if (tab.length) {
+        [[NSFileManager defaultManager] removeItemAtPath:tabPath error:nil];
+        NSInteger v = tab.integerValue;
+        if (v > 0) {
+            [self showPanel:1];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                if (v == 10) [self exportPicked];
+                else if (v == 11) [self pickImport];
+            });
+        }
+    }
     [self autoRunIfRequested];
 }
 
