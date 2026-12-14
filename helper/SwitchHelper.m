@@ -266,8 +266,10 @@ static NSDictionary *readAccount(NSString *dir) {
             if ([low containsString:@"cache"] || [low containsString:@"group."]) continue;
             if (!([low containsString:@"10086"] || [low containsString:@"cmcc"] ||
                   [low containsString:@"china"] || [low containsString:@"user"] ||
-                  [low containsString:@"account"] || [low containsString:@"login"])) continue;
-            if (scannedCount >= 8) break;
+                  [low containsString:@"account"] || [low containsString:@"login"] ||
+                  [low containsString:@"phone"] || [low containsString:@"mobile"] ||
+                  [low containsString:@"msisdn"] || [low containsString:@"number"])) continue;
+            if (scannedCount >= 20) break;
             scannedCount++;
             NSDictionary *pl = readPlistFile([prefsDir stringByAppendingPathComponent:n], NULL);
             if (!pl) continue;
@@ -1209,6 +1211,9 @@ static NSDictionary *cmdBackup(NSString *name) {
         @"loggedIn": acc[@"loggedIn"] ?: @NO,
         @"created": timestampName(),
         @"groups": groupDirs,
+        // 这条备份是给哪个 App 备的：列表副标题就用它（换目标应用后备份能分得清）
+        @"app": targetInfo()[@"name"] ?: @"中国移动",
+        @"bundle": targetBundle() ?: @"",
     } mutableCopy];
     if (profile.count) meta[@"profile"] = profile;
     NSData *metaData = [NSJSONSerialization dataWithJSONObject:meta options:0 error:nil];
@@ -1945,9 +1950,19 @@ static NSDictionary *handleCommand(NSDictionary *req) {
         return [resp copy];
     } else if ([cmd isEqualToString:@"list"]) {
         NSMutableDictionary *reg = loadRegistry();
+        // 老备份的 meta 里没有 app 字段，用当前目标应用名补上，列表副标题才统一
+        NSString *curApp = targetInfo()[@"name"] ?: @"中国移动";
+        NSString *curBundle = targetBundle() ?: @"";
+        NSMutableArray *profs = [NSMutableArray array];
+        for (NSDictionary *p in reg[@"profiles"]) {
+            NSMutableDictionary *e = [p mutableCopy] ?: [NSMutableDictionary dictionary];
+            if (![e[@"app"] length]) e[@"app"] = curApp;
+            if (![e[@"bundle"] length]) e[@"bundle"] = curBundle;
+            [profs addObject:e];
+        }
         helper_log([NSString stringWithFormat:@"list profiles=%lu active=%@",
-                    (unsigned long)[reg[@"profiles"] count], reg[@"active"] ?: @""]);
-        return @{@"ok": @YES, @"profiles": reg[@"profiles"], @"active": reg[@"active"] ?: @""};
+                    (unsigned long)profs.count, reg[@"active"] ?: @""]);
+        return @{@"ok": @YES, @"profiles": profs, @"active": reg[@"active"] ?: @""};
     } else if ([cmd isEqualToString:@"get-settings"]) {
         NSMutableArray *devs = [NSMutableArray array];
         for (NSDictionary *d in DEVICE_POOL()) {
@@ -2014,7 +2029,24 @@ static NSDictionary *handleCommand(NSDictionary *req) {
         return r;
     } else if ([cmd isEqualToString:@"delete"]) {
         dispatch_semaphore_wait(gWriteLock, DISPATCH_TIME_FOREVER);
-        NSDictionary *r = cmdDelete(name);
+        // 支持一次删多条（编辑态批量删除），也兼容老的单条 name
+        NSArray *batch = [req[@"names"] isKindOfClass:NSArray.class] ? req[@"names"] : nil;
+        NSDictionary *r = nil;
+        if (batch.count) {
+            NSUInteger ok = 0;
+            NSMutableArray *missed = [NSMutableArray array];
+            for (NSString *n in batch) {
+                NSDictionary *one = cmdDelete(n);
+                if ([one[@"ok"] boolValue]) ok++;
+                else [missed addObject:n];
+            }
+            r = @{@"ok": @(ok > 0), @"count": @(ok),
+                  @"msg": [NSString stringWithFormat:@"已删除 %lu 条%@", (unsigned long)ok,
+                           missed.count ? [NSString stringWithFormat:@"，%lu 条不存在",
+                                           (unsigned long)missed.count] : @""]};
+        } else {
+            r = cmdDelete(name);
+        }
         dispatch_semaphore_signal(gWriteLock);
         return r;
     } else if ([cmd isEqualToString:@"reset"]) {

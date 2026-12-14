@@ -51,6 +51,7 @@ static NSUInteger countSub(UIView *v);
 @property (nonatomic, strong) NSArray<NSDictionary *> *items;
 @property (nonatomic, copy) NSString *dir;
 @property (nonatomic, copy) NSString *pickedPath;
+@property (nonatomic, strong) NSMutableSet<NSString *> *checked;   // 导出页勾了哪些（默认全勾）
 @property (nonatomic, copy) void (^onDone)(void);
 - (instancetype)initWithMode:(NSInteger)mode items:(NSArray *)items dir:(NSString *)dir;
 @end
@@ -139,14 +140,10 @@ static NSString *fmtSize(unsigned long long b) {
     return [NSString stringWithFormat:@"%.0f MB", b / 1000000.0];
 }
 
-// 备份名大多是 2026-12-14-19-30-39 这种时间戳，界面上显示成 12-14 19:30 更好认；
-// 「新环境-N」「导入的名字」原样显示。
+// 备份名一律按原样显示（2026-12-14-19-30-39），不再缩成 12-14 19:30：
+// 缩了以后同一天多条备份分不清，而且爱思里看到的目录名和界面要能对上。
 static NSString *prettyName(NSString *name) {
     if (![name isKindOfClass:NSString.class] || !name.length) return @"全新环境";
-    NSArray *p = [name componentsSeparatedByString:@"-"];
-    if (p.count >= 5 && [(NSString *)p[0] length] == 4) {
-        return [NSString stringWithFormat:@"%@-%@ %@:%@", p[1], p[2], p[3], p[4]];
-    }
     return name;
 }
 
@@ -190,6 +187,15 @@ static NSString *prettyName(NSString *name) {
 @property (nonatomic, copy) NSString *targetIconBundle;
 @property (nonatomic, strong) NSMutableSet<NSString *> *picked;
 @property (nonatomic, strong) UIButton *allBtn;
+// 备份页新版工具条：一条常态条（导出/导入/上一条/下一条/编辑）+ 一条编辑条（删除(N)/全选/取消）
+@property (nonatomic, strong) UIView *toolsBar;
+@property (nonatomic, strong) UIView *editBar;
+@property (nonatomic, strong) UIButton *delBtn;
+@property (nonatomic, assign) BOOL editMode;
+- (UIView *)toolBarWithTitles:(NSArray *)titles tags:(NSArray *)tags;
+- (void)enterEdit:(BOOL)on;
+- (void)syncEditBar;
+- (void)batchDelete;
 - (UIImage *)scaled:(UIImage *)img size:(CGFloat)side;
 @end
 
@@ -531,40 +537,17 @@ static NSString *prettyName(NSString *name) {
     UIView *panel = [[UIView alloc] init];
     panel.translatesAutoresizingMaskIntoConstraints = NO;
 
-    UILabel *title = label(@"备份记录", 20, cText(), UIFontWeightBold);
-    [panel addSubview:title];
+    // 一条工具条就够，全部置顶：导出 / 导入 / 上一条 / 下一条 / 编辑
+    self.toolsBar = [self toolBarWithTitles:@[@"导出", @"导入", @"▲ 上一条", @"▼ 下一条", @"编辑"]
+                                      tags:@[@0, @1, @2, @3, @4]];
+    [panel addSubview:self.toolsBar];
 
-    self.statLabel = label(@"共 0 条", 12, cSub(), UIFontWeightRegular);
-    self.statLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    [panel addSubview:self.statLabel];
-
-    // 工具条就四件事：全选 / 导出 / 上一个 / 下一个 / 导入，全放最上面
-    UIView *tools = [[UIView alloc] init];
-    tools.backgroundColor = [UIColor colorWithWhite:0.96 alpha:1];
-    tools.layer.cornerRadius = 9;
-    tools.translatesAutoresizingMaskIntoConstraints = NO;
-    [panel addSubview:tools];
-    NSArray *toolNames = @[@"全选", @"导出", @"▲ 上一条", @"▼ 下一条", @"导入"];
-    NSMutableArray *toolBtns = [NSMutableArray array];
-    for (NSUInteger i = 0; i < toolNames.count; i++) {
-        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-        [b setTitle:toolNames[i] forState:UIControlStateNormal];
-        [b setTitleColor:cBlue() forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
-        b.tag = (NSInteger)i;
-        [b addTarget:self action:@selector(toolTap:) forControlEvents:UIControlEventTouchUpInside];
-        b.translatesAutoresizingMaskIntoConstraints = NO;
-        [tools addSubview:b];
-        [toolBtns addObject:b];
-    }
-    self.allBtn = toolBtns.firstObject;
-    [toolBtns enumerateObjectsUsingBlock:^(UIButton *b, NSUInteger i, BOOL *stop) {
-        [b.topAnchor constraintEqualToAnchor:tools.topAnchor].active = YES;
-        [b.bottomAnchor constraintEqualToAnchor:tools.bottomAnchor].active = YES;
-        [b.widthAnchor constraintEqualToAnchor:tools.widthAnchor multiplier:1.0 / toolNames.count].active = YES;
-        if (i == 0) [b.leadingAnchor constraintEqualToAnchor:tools.leadingAnchor].active = YES;
-        else [b.leadingAnchor constraintEqualToAnchor:((UIButton *)toolBtns[i - 1]).trailingAnchor].active = YES;
-    }];
+    // 编辑态：删除(N) / 全选 / 取消
+    self.editBar = [self toolBarWithTitles:@[@"删除(0)", @"全选", @"取消"]
+                                     tags:@[@10, @11, @12]];
+    self.editBar.hidden = YES;
+    [panel addSubview:self.editBar];
+    self.delBtn = [self.editBar viewWithTag:10];
 
     self.table = [[UITableView alloc] init];
     self.table.translatesAutoresizingMaskIntoConstraints = NO;
@@ -572,28 +555,55 @@ static NSString *prettyName(NSString *name) {
     self.table.delegate = self;
     self.table.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.table.backgroundColor = UIColor.clearColor;
-    self.table.rowHeight = 54;
+    self.table.rowHeight = 52;
     [panel addSubview:self.table];
 
     [NSLayoutConstraint activateConstraints:@[
-        [title.topAnchor constraintEqualToAnchor:panel.topAnchor constant:4],
-        [title.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:2],
+        [self.toolsBar.topAnchor constraintEqualToAnchor:panel.topAnchor],
+        [self.toolsBar.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
+        [self.toolsBar.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
+        [self.toolsBar.heightAnchor constraintEqualToConstant:32],
 
-        [self.statLabel.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
-        [self.statLabel.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-2],
+        [self.editBar.topAnchor constraintEqualToAnchor:self.toolsBar.topAnchor],
+        [self.editBar.leadingAnchor constraintEqualToAnchor:self.toolsBar.leadingAnchor],
+        [self.editBar.trailingAnchor constraintEqualToAnchor:self.toolsBar.trailingAnchor],
+        [self.editBar.heightAnchor constraintEqualToAnchor:self.toolsBar.heightAnchor],
 
-        [tools.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:10],
-        [tools.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
-        [tools.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
-        [tools.heightAnchor constraintEqualToConstant:32],
-
-        [self.table.topAnchor constraintEqualToAnchor:tools.bottomAnchor constant:8],
+        [self.table.topAnchor constraintEqualToAnchor:self.toolsBar.bottomAnchor constant:8],
         [self.table.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
         [self.table.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
         [self.table.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor],
         [self.table.heightAnchor constraintEqualToConstant:400],
     ]];
     return panel;
+}
+
+// 等宽按钮条；tag 由外部解释
+- (UIView *)toolBarWithTitles:(NSArray *)titles tags:(NSArray *)tags {
+    UIView *bar = [[UIView alloc] init];
+    bar.backgroundColor = [UIColor colorWithWhite:0.96 alpha:1];
+    bar.layer.cornerRadius = 9;
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    NSMutableArray *btns = [NSMutableArray array];
+    for (NSUInteger i = 0; i < titles.count; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        [b setTitle:titles[i] forState:UIControlStateNormal];
+        [b setTitleColor:cBlue() forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+        b.tag = [tags[i] integerValue];
+        [b addTarget:self action:@selector(toolTap:) forControlEvents:UIControlEventTouchUpInside];
+        b.translatesAutoresizingMaskIntoConstraints = NO;
+        [bar addSubview:b];
+        [btns addObject:b];
+    }
+    [btns enumerateObjectsUsingBlock:^(UIButton *b, NSUInteger i, BOOL *stop) {
+        [b.topAnchor constraintEqualToAnchor:bar.topAnchor].active = YES;
+        [b.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor].active = YES;
+        [b.widthAnchor constraintEqualToAnchor:bar.widthAnchor multiplier:1.0 / titles.count].active = YES;
+        if (i == 0) [b.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor].active = YES;
+        else [b.leadingAnchor constraintEqualToAnchor:((UIButton *)btns[i - 1]).trailingAnchor].active = YES;
+    }];
+    return bar;
 }
 
 // 「导入」二级页：列固定目录里的包 → 点选 → 确认导入
@@ -623,23 +633,107 @@ static NSString *prettyName(NSString *name) {
 
 - (void)toolTap:(UIButton *)b {
     NSArray *vis = [self visibleBackups];
-    if (b.tag == 4) { [self pickImport]; return; }          // 导入
-    if (b.tag == 0) { [self toggleSelectAll]; return; }     // 全选 / 取消
-    if (b.tag == 1) { [self exportPicked]; return; }        // 导出成一个 zip
+    switch (b.tag) {
+        case 0:  [self exportPicked]; return;                 // 导出 → 二级页，默认全选
+        case 1:  [self pickImport]; return;                   // 导入 → 二级页，选目录里的 zip
+        case 4:  [self enterEdit:YES]; return;                // 编辑 → 批量删除
+        case 11: [self toggleSelectAll]; return;              // 编辑态：全选 / 取消全选
+        case 12: [self enterEdit:NO]; return;                 // 退出编辑
+        case 10: [self batchDelete]; return;                  // 删除(N)
+        default: break;
+    }
     // 上一个 / 下一个：真正切到相邻那条备份，不是只弹提示
+    if (self.editMode) { [self toast:@"先点「取消」退出编辑"]; return; }
     if (!vis.count) { [self toast:@"还没有备份记录"]; return; }
-    if (self.picked.count) { [self toast:@"先点「取消」退出多选"]; return; }
     NSInteger idx = -1;
     for (NSUInteger i = 0; i < vis.count; i++) {
         if ([vis[i][@"name"] isEqualToString:self.activeName]) { idx = (NSInteger)i; break; }
     }
-    NSInteger next = b.tag == 2 ? idx - 1 : idx + 1;
-    if (idx < 0) next = (b.tag == 2 ? 0 : 0);
-    if (next < 0 || next >= (NSInteger)vis.count) { [self toast:@"已经到头了"]; return; }
+    if (idx < 0) {
+        // 当前不在列表里（全新环境）：按排序从头开始
+        idx = (b.tag == 2) ? (NSInteger)vis.count : -1;
+    }
+    NSInteger next = (b.tag == 2) ? idx - 1 : idx + 1;
+    if (next < 0 || next >= (NSInteger)vis.count) { [self toast:(b.tag == 2 ? @"已经是第一条" : @"已经是最后一条")]; return; }
     self.cursor = next;
     [self.table selectRowAtIndexPath:[NSIndexPath indexPathForRow:next inSection:0]
                             animated:YES scrollPosition:UITableViewScrollPositionMiddle];
     [self runCommand:@{@"cmd": @"restore", @"name": vis[next][@"name"] ?: @""}];
+}
+
+// 进入 / 退出编辑态：换一条工具条，列表行改成圆圈勾
+- (void)enterEdit:(BOOL)on {
+    self.editMode = on;
+    self.toolsBar.hidden = on;
+    self.editBar.hidden = !on;
+    if (!self.picked) self.picked = [NSMutableSet set];
+    [self.picked removeAllObjects];
+    [self syncEditBar];
+    [self.table reloadData];
+}
+
+- (void)syncEditBar {
+    NSArray *vis = [self visibleBackups];
+    NSUInteger n = self.picked.count;
+    [self.delBtn setTitle:[NSString stringWithFormat:@"删除(%lu)", (unsigned long)n] forState:UIControlStateNormal];
+    self.delBtn.enabled = (n > 0);
+    self.delBtn.alpha = (n > 0) ? 1.0 : 0.45;
+    UIButton *all = [self.editBar viewWithTag:11];
+    NSUInteger selectable = 0;
+    for (NSDictionary *p in vis) if (![p[@"name"] isEqualToString:self.activeName]) selectable++;
+    [all setTitle:(n && n >= selectable) ? @"取消全选" : @"全选" forState:UIControlStateNormal];
+}
+
+// 全选：当前使用那条（正在用的环境）不参与批量删除
+- (void)toggleSelectAll {
+    NSArray *vis = [self visibleBackups];
+    if (!vis.count) { [self toast:@"没有可选的备份"]; return; }
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSDictionary *p in vis) {
+        NSString *n = p[@"name"] ?: @"";
+        if (n.length && ![n isEqualToString:self.activeName]) [names addObject:n];
+    }
+    BOOL all = (self.picked.count >= names.count && names.count > 0);
+    [self.picked removeAllObjects];
+    if (!all) [self.picked addObjectsFromArray:names];
+    [self syncEditBar];
+    [self.table reloadData];
+}
+
+- (void)batchDelete {
+    if (!self.picked.count) { [self toast:@"先勾要删的备份"]; return; }
+    NSArray *names = self.picked.allObjects;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"删除备份"
+        message:[NSString stringWithFormat:@"删掉这 %lu 条？删了就找不回来了。", (unsigned long)names.count]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"删除" style:UIAlertActionStyleDestructive
+                                       handler:^(UIAlertAction *x) {
+        [self runCommand:@{@"cmd": @"delete", @"names": names}];
+        [self enterEdit:NO];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+// 导出：交给二级页，默认全部勾上，可以逐条取消
+- (void)exportPicked {
+    NSArray *vis = [self visibleBackups];
+    if (!vis.count) { [self toast:@"没有可导出的备份"]; return; }
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSDictionary *p in vis) {
+        NSString *n = p[@"name"];
+        if (!n.length) continue;
+        NSString *phone = p[@"masked"] ?: p[@"phone"] ?: @"";
+        if (!phone.length) phone = @"未登录";
+        NSString *app = p[@"app"] ?: self.targetInfo[@"name"] ?: @"中国移动";
+        [items addObject:@{@"name": n,
+                           @"label": n,
+                           @"sub": [NSString stringWithFormat:@"%@ · %@", phone, app]}];
+    }
+    TransferVC *t = [[TransferVC alloc] initWithMode:0 items:items dir:@"/var/mobile/Media/AKUNBackup"];
+    __weak typeof(self) wself = self;
+    t.onDone = ^{ [wself refresh]; };
+    [self.navigationController pushViewController:t animated:YES];
 }
 
 - (NSArray<NSDictionary *> *)pickedList {
@@ -649,40 +743,6 @@ static NSString *prettyName(NSString *name) {
         if (n.length && [self.picked containsObject:n]) [out addObject:p];
     }
     return out;
-}
-
-// 全选：进入多选并把当前列表全勾上；再点一次清空退出。
-- (void)toggleSelectAll {
-    if (!self.picked) self.picked = [NSMutableSet set];
-    NSArray *vis = [self visibleBackups];
-    if (!vis.count) { [self toast:@"没有可选的备份"]; return; }
-    BOOL all = (self.picked.count >= vis.count);
-    [self.picked removeAllObjects];
-    if (!all) for (NSDictionary *p in vis) if (p[@"name"]) [self.picked addObject:p[@"name"]];
-    [self.allBtn setTitle:(all ? @"全选" : @"取消") forState:UIControlStateNormal];
-    [self.table reloadData];
-    self.statLabel.text = all ? [NSString stringWithFormat:@"共 %lu 条", (unsigned long)vis.count]
-                              : [NSString stringWithFormat:@"已选 %lu / %lu",
-                                 (unsigned long)self.picked.count, (unsigned long)vis.count];
-}
-
-// 勾了就只导勾的；一个都没勾就把当前列表全部打成一个包。
-- (void)exportPicked {
-    NSArray *vis = [self visibleBackups];
-    if (!vis.count) { [self toast:@"没有可导出的备份"]; return; }
-    NSMutableArray *names = [NSMutableArray array];
-    if (self.picked.count) {
-        for (NSDictionary *p in [self pickedList]) if (p[@"name"]) [names addObject:p[@"name"]];
-    } else {
-        for (NSDictionary *p in vis) if (p[@"name"]) [names addObject:p[@"name"]];
-    }
-    if (!names.count) { [self toast:@"没有可导出的备份"]; return; }
-    NSMutableArray *items = [NSMutableArray array];
-    for (NSString *n in names) [items addObject:@{@"name": n, @"label": prettyName(n)}];
-    TransferVC *t = [[TransferVC alloc] initWithMode:0 items:items dir:@"/var/mobile/Media/AKUNBackup"];
-    __weak typeof(self) wself = self;
-    t.onDone = ^{ [wself refresh]; };
-    [self.navigationController pushViewController:t animated:YES];
 }
 
 
@@ -849,14 +909,7 @@ static NSString *prettyName(NSString *name) {
     } else {
         self.table.backgroundView = nil;
     }
-    NSString *curName = self.activeName.length ? self.activeName : @"全新环境";
-    if (self.picked.count) {
-        self.statLabel.text = [NSString stringWithFormat:@"已选 %lu / 共 %lu 条 · 导出会打成一个包",
-                               (unsigned long)self.picked.count, (unsigned long)vis.count];
-    } else {
-        self.statLabel.text = [NSString stringWithFormat:@"共 %lu 条备份 · 当前：%@",
-                               (unsigned long)vis.count, curName];
-    }
+    if (self.editMode) [self syncEditBar];
 }
 
 // 首页卡片填充：设备 / 外网 IP / 归属地 / 定位 / 存储 / 内存。
@@ -1037,28 +1090,34 @@ static NSString *prettyName(NSString *name) {
     cell.backgroundColor = UIColor.whiteColor;
     cell.contentView.backgroundColor = UIColor.whiteColor;
     // 有目标应用真实图标就用它，没有才退回橙色字牌（26pt 小图标，别撑满整行）
-    NSString *tName = self.targetInfo[@"name"] ?: @"中国移动";
+    NSString *tName = p[@"app"] ?: self.targetInfo[@"name"] ?: @"中国移动";
     UIImage *ico = self.targetIcon ?: [self badgeImageWithText:[tName substringToIndex:1]];
     cell.imageView.image = [self scaled:ico size:26];
     cell.imageView.layer.cornerRadius = 7;
     cell.imageView.clipsToBounds = YES;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     NSString *name = p[@"name"] ?: @"";
-    NSString *sub = p[@"masked"] ?: p[@"phone"] ?: tName;
-    cell.textLabel.text = prettyName(name);
-    cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    // 副标题只有两段：号码（取不到就写「未登录」）· 目标应用名
+    NSString *phone = p[@"masked"] ?: p[@"phone"] ?: @"";
+    if (!phone.length) phone = @"未登录";
     BOOL isActive = [name isEqualToString:self.activeName];
     BOOL picked = [self.picked containsObject:name];
-    cell.textLabel.textColor = (isActive || picked) ? cBlue() : cText();
-    NSString *tail = [prettyName(name) isEqualToString:name] ? @"" : [NSString stringWithFormat:@" · %@", name];
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@%@%@", sub, tail,
+    cell.textLabel.text = prettyName(name);
+    cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    cell.textLabel.textColor = (isActive || (self.editMode && picked)) ? cBlue() : cText();
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@%@", phone, tName,
                                  isActive ? @" · 当前使用" : @""];
     cell.detailTextLabel.textColor = cSub();
     cell.detailTextLabel.font = [UIFont systemFontOfSize:11];
-    if (self.picked.count) {                       // 多选态：显示勾选
-        cell.accessoryType = picked ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    if (self.editMode) {                        // 编辑态：圆圈勾，当前使用那条不给勾
+        if (isActive) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.textLabel.textColor = cSub();
+        } else {
+            cell.accessoryType = picked ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        }
     } else {
-        cell.accessoryType = isActive ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        cell.accessoryType = UITableViewCellAccessoryNone;
     }
     cell.tintColor = cBlue();
     cell.separatorInset = UIEdgeInsetsMake(0, 52, 0, 14);
@@ -1112,21 +1171,20 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.row >= (NSInteger)vis.count) return;
     NSDictionary *p = vis[indexPath.row];
     NSString *name = p[@"name"] ?: @"";
-    // 多选态：点一下勾选/取消，不发命令
-    if (self.picked.count) {
+    // 编辑态：点一下勾选 / 取消，不发命令；当前使用那条不参与
+    if (self.editMode) {
+        if ([name isEqualToString:self.activeName]) { [self toast:@"当前使用中的环境不能删"]; return; }
         if ([self.picked containsObject:name]) [self.picked removeObject:name];
         else [self.picked addObject:name];
-        if (!self.picked.count) [self.allBtn setTitle:@"全选" forState:UIControlStateNormal];
+        [self syncEditBar];
         [tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
-        self.statLabel.text = self.picked.count
-            ? [NSString stringWithFormat:@"已选 %lu / 共 %lu 条", (unsigned long)self.picked.count,
-               (unsigned long)vis.count]
-            : [NSString stringWithFormat:@"共 %lu 条备份", (unsigned long)vis.count];
         return;
     }
-    NSString *sub = p[@"masked"] ?: p[@"phone"] ?: @"";
+    NSString *phone = p[@"masked"] ?: p[@"phone"] ?: @"";
+    if (!phone.length) phone = @"未登录";
+    NSString *app = p[@"app"] ?: self.targetInfo[@"name"] ?: @"中国移动";
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"还原备份"
-                                                             message:[NSString stringWithFormat:@"切换到 %@（%@）？", name, sub]
+                                                             message:[NSString stringWithFormat:@"切换到 %@（%@ · %@）？", name, phone, app]
                                                       preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"还原" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull act) {
@@ -1167,15 +1225,17 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = cBg();
-    self.title = (self.mode == 0 ? @"导出备份包" : @"导入备份包");
+    self.title = (self.mode == 0 ? @"导出备份" : @"导入备份");
 
-    UILabel *tip = label((self.mode == 0 ? @"以下备份会打成一个 zip，爱思可直接取走"
-                                         : @"把 zip 放进这个目录，点选后确认导入"), 13, cSub(), UIFontWeightRegular);
+    UILabel *tip = label((self.mode == 0 ? @"进来就是全勾，点一行可以取消；只导勾上的。"
+                                         : @"把 zip 放进下面这个目录，点一个包，再确认导入。"),
+                         13, cSub(), UIFontWeightRegular);
     tip.numberOfLines = 0;
     tip.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:tip];
 
-    _pathLabel = label(self.dir, 12, cBlue(), UIFontWeightMedium);
+    _pathLabel = label([NSString stringWithFormat:@"路径 %@", self.dir ?: @"/var/mobile/Media/AKUNBackup/"],
+                       12, cBlue(), UIFontWeightMedium);
     _pathLabel.numberOfLines = 0;
     _pathLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_pathLabel];
@@ -1222,6 +1282,34 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     ]];
 
     if (self.mode == 1 && self.items.count) [self pickFirst];
+    if (self.mode == 0) {
+        self.checked = [NSMutableSet set];
+        for (NSDictionary *it in self.items) if (it[@"name"]) [self.checked addObject:it[@"name"]];
+        [self syncConfirm];
+    }
+}
+
+// 导出按钮上的条数跟着勾选变；一条没勾就变灰点不动
+- (void)syncConfirm {
+    if (self.mode != 0) {
+        [_confirm setTitle:(self.items.count ? @"确认导入" : @"目录里没有 zip") forState:UIControlStateNormal];
+        _confirm.enabled = (self.items.count > 0);
+        _confirm.alpha = _confirm.enabled ? 1.0 : 0.5;
+        return;
+    }
+    NSUInteger n = self.checked.count;
+    if (n == 0) {
+        [_confirm setTitle:@"未选择备份" forState:UIControlStateNormal];
+        _confirm.backgroundColor = [UIColor colorWithWhite:0.78 alpha:1];
+        _confirm.enabled = NO;
+        _confirm.alpha = 1.0;
+    } else {
+        [_confirm setTitle:[NSString stringWithFormat:@"确认导出（%lu 条 · 一个 zip）", (unsigned long)n]
+                  forState:UIControlStateNormal];
+        _confirm.backgroundColor = cBlue();
+        _confirm.enabled = YES;
+        _confirm.alpha = 1.0;
+    }
 }
 
 - (void)pickFirst {
@@ -1235,32 +1323,41 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:@"t"];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"t"];
     NSDictionary *it = self.items[ip.row];
+    cell.textLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    cell.textLabel.textColor = cText();
+    cell.detailTextLabel.font = [UIFont systemFontOfSize:11];
+    cell.detailTextLabel.textColor = cSub();
+    cell.tintColor = cBlue();
     if (self.mode == 0) {
-        cell.textLabel.text = it[@"label"] ?: it[@"name"];         // 导出：列出将要打包的备份
-        cell.textLabel.font = [UIFont systemFontOfSize:14];
-        cell.detailTextLabel.text = it[@"name"];
-        cell.detailTextLabel.font = [UIFont systemFontOfSize:10];
-        cell.detailTextLabel.textColor = cSub();
-        cell.accessoryType = UITableViewCellAccessoryNone;
+        cell.textLabel.text = it[@"label"] ?: it[@"name"];         // 导出：备份名（完整时间戳）
+        cell.detailTextLabel.text = it[@"sub"] ?: @"";
+        BOOL sel = [self.checked containsObject:it[@"name"]];
+        cell.accessoryType = sel ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        cell.textLabel.textColor = sel ? cBlue() : cText();
     } else {
-        cell.textLabel.text = it[@"name"];                        // 导入：列出目录里的包
-        cell.textLabel.font = [UIFont systemFontOfSize:14];
+        cell.textLabel.text = it[@"name"];                        // 导入：目录里的 zip
         long long sz = [it[@"size"] longLongValue];
         cell.detailTextLabel.text = [NSByteCountFormatter stringFromByteCount:sz
                                                                   countStyle:NSByteCountFormatterCountStyleFile];
-        cell.detailTextLabel.font = [UIFont systemFontOfSize:11];
-        cell.detailTextLabel.textColor = cSub();
         BOOL sel = [it[@"path"] isEqualToString:self.pickedPath];
         cell.accessoryType = sel ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
-        cell.tintColor = cBlue();
     }
     return cell;
 }
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
-    if (self.mode != 1) return;
-    self.pickedPath = self.items[ip.row][@"path"];
+    NSDictionary *it = self.items[ip.row];
+    if (self.mode == 0) {                       // 导出：点一下就在勾/不勾之间切
+        NSString *n = it[@"name"];
+        if (!n.length) return;
+        if ([self.checked containsObject:n]) [self.checked removeObject:n];
+        else [self.checked addObject:n];
+        [self syncConfirm];
+        [tv reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+        return;
+    }
+    self.pickedPath = it[@"path"];
     [tv reloadData];
 }
 
@@ -1268,8 +1365,9 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     NSDictionary *req = nil;
     if (self.mode == 0) {
         NSMutableArray *names = [NSMutableArray array];
-        for (NSDictionary *it in self.items) if (it[@"name"]) [names addObject:it[@"name"]];
-        if (!names.count) { [self alert:@"没有可导出的备份"]; return; }
+        for (NSDictionary *it in self.items)
+            if (it[@"name"] && [self.checked containsObject:it[@"name"]]) [names addObject:it[@"name"]];
+        if (!names.count) { [self alert:@"先勾要导出的备份"]; return; }
         req = @{@"cmd": @"export", @"names": names};
     } else {
         if (!self.pickedPath.length) { [self alert:@"先点一个包"]; return; }
@@ -1284,13 +1382,15 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
             if (!s) return;
             s->_confirm.enabled = YES;
             if (s.onDone) s.onDone();
+            if (s.mode == 0) [s syncConfirm];
             NSString *msg = r[@"msg"] ?: (r[@"ok"] ? @"完成" : @"失败");
             UIAlertController *a = [UIAlertController alertControllerWithTitle:(r[@"ok"] ? @"完成" : @"失败")
                                                                       message:msg
                                                                preferredStyle:UIAlertControllerStyleAlert];
             [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault
                                                 handler:^(UIAlertAction *x) {
-                if ([r[@"ok"] boolValue]) [s.navigationController popViewControllerAnimated:YES];
+                // 导出留在本页（可以接着再导一个）；导入成功就回到备份列表
+                if ([r[@"ok"] boolValue] && s.mode == 1) [s.navigationController popViewControllerAnimated:YES];
             }]];
             [s presentViewController:a animated:YES completion:nil];
         });
