@@ -29,7 +29,7 @@ find "$W"/m/var/jb/Applications/SwitchPad.app -type f ! -name SwitchPad -exec ch
 cat > "$W"/m/DEBIAN/control <<'EOF'
 Package: com.kun.akunbackup
 Name: AKUN备份
-Version: 1.0.0
+Version: 1.0.1
 Architecture: iphoneos-arm64
 Section: Applications
 Depends: ellekit

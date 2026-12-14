@@ -1139,6 +1139,17 @@ static NSString *timestampName(void) {
     return [f stringFromDate:[NSDate date]];
 }
 
+// 容器内这份凭证快照是注入层在 App 运行时抄下来的，备份只需要把它打进 tar 即可。
+static NSInteger keychainCountInContainer(NSString *dir) {
+    NSString *p = [dir stringByAppendingPathComponent:kRelKeychain];
+    NSData *d = [NSData dataWithContentsOfFile:p];
+    if (!d.length) return 0;
+    id o = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+    if (![o isKindOfClass:[NSDictionary class]]) return 0;
+    id items = o[@"items"];
+    return [items isKindOfClass:[NSArray class]] ? (NSInteger)[items count] : 0;
+}
+
 static NSDictionary *cmdBackup(NSString *name) {
     NSDate *t0 = [NSDate date];
     STAGE_TIMER_INIT();
@@ -1205,6 +1216,10 @@ static NSDictionary *cmdBackup(NSString *name) {
     }
     STAGE(@"tar app groups");
 
+    NSInteger kcCount = keychainCountInContainer(dir);
+    if (kcCount <= 0) {
+        helper_log([NSString stringWithFormat:@"backup %@ 无钥匙串凭证（App 上次登录后没抄过分）", name]);
+    }
     NSMutableDictionary *meta = [@{
         @"name": name,
         @"phone": acc[@"account"] ?: @"",
@@ -1212,6 +1227,8 @@ static NSDictionary *cmdBackup(NSString *name) {
         @"loggedIn": acc[@"loggedIn"] ?: @NO,
         @"created": timestampName(),
         @"groups": groupDirs,
+        // 这条备份带了几条钥匙串凭证：0 说明切回去还得重新登录
+        @"keychain": @(kcCount),
         // 这条备份是给哪个 App 备的：列表副标题就用它（换目标应用后备份能分得清）
         @"app": targetInfo()[@"name"] ?: @"中国移动",
         @"bundle": targetBundle() ?: @"",
@@ -1397,6 +1414,13 @@ static NSDictionary *cmdReset(void) {
 
     NSString *msg = [NSString stringWithFormat:@"已更新 %@，当前切到 %@（空环境，可直接登录）",
                      savedName.length ? savedName : @"当前环境", envName.length ? envName : @"新环境"];
+    // 4) 新环境必须从"零凭证"开始。此刻 App 没在跑，清不了它的钥匙串，
+    //    于是留一个标记：下次 App 自己启动时，注入层先清空钥匙串，再让它登录新号。
+    NSString *sess = [dir stringByAppendingPathComponent:@"Documents/.session"];
+    sh([NSString stringWithFormat:@"mkdir -p '%@'", sess]);
+    sh([NSString stringWithFormat:@"touch '%@'", [sess stringByAppendingPathComponent:@"keychain_wipe"]]);
+    sh([NSString stringWithFormat:@"chown -R %d:%d '%@'", kMobileUid, kMobileGid, sess]);
+    helper_log([NSString stringWithFormat:@"reset 留钥匙串清理标记（新环境 %@）", envName]);
     return @{@"ok": @YES, @"msg": msg, @"saved": savedName, @"env": envName};
 }
 

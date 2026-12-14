@@ -1,6 +1,6 @@
 Package: com.kun.sessionswitch
 Name: SessionSwitchTweak
-Version: 1.0.0
+Version: 1.0.1
 Architecture: arm64
 Description: Lightweight session/device-profile switch for the target app
 Maintainer: kun

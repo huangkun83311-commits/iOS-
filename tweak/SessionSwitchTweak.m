@@ -27,6 +27,7 @@ static void ss_gprobe(const char *tag) {
 }
 
 static NSString * const kRelKeychain  = @"keychain.json";
+static NSString * const kRelKeychainPending = @"keychain_pending";
 static NSString * const kRelCmd      = @"cmd.json";
 static NSString * const kRelCmdResult = @"cmd.result.json";
 
@@ -156,7 +157,7 @@ static NSDictionary *kc_serialize_item(NSDictionary *attrs, NSString *cls) {
     return d;
 }
 
-static NSArray *kc_export_class(NSString *secClass, NSString *clsTag) {
+static NSArray *kc_export_class(NSString *secClass, NSString *clsTag, BOOL *okOut) {
     NSDictionary *q = @{
         (__bridge id)kSecClass: secClass,
         (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitAll,
@@ -172,19 +173,67 @@ static NSArray *kc_export_class(NSString *secClass, NSString *clsTag) {
         }
         CFRelease(out);
     }
+    if (okOut) *okOut = (st == errSecSuccess || st == errSecItemNotFound);
     ss_probe("keychain-export", [NSString stringWithFormat:@"%@ count=%lu status=%d", clsTag, (unsigned long)arr.count, st]);
     return arr;
 }
 
-static NSUInteger kc_export(NSString *dir) {
+// 汇总三类条目；任一查询硬失败返回 nil，避免把"查询异常"当成"钥匙串是空的"写进包。
+static NSArray *kc_collect(void) {
     NSMutableArray *items = [NSMutableArray array];
-    [items addObjectsFromArray:kc_export_class((__bridge id)kSecClassGenericPassword, @"genp")];
-    [items addObjectsFromArray:kc_export_class((__bridge id)kSecClassInternetPassword, @"inet")];
-    [items addObjectsFromArray:kc_export_class((__bridge id)kSecClassKey, @"keys")];
-    NSDictionary *out = @{@"items": items};
-    NSData *d = [NSJSONSerialization dataWithJSONObject:out options:0 error:nil];
+    BOOL allOK = YES;
+    BOOL ok = NO;
+    [items addObjectsFromArray:kc_export_class((__bridge id)kSecClassGenericPassword, @"genp", &ok)];
+    allOK = allOK && ok;
+    ok = NO;
+    [items addObjectsFromArray:kc_export_class((__bridge id)kSecClassInternetPassword, @"inet", &ok)];
+    allOK = allOK && ok;
+    ok = NO;
+    [items addObjectsFromArray:kc_export_class((__bridge id)kSecClassKey, @"keys", &ok)];
+    allOK = allOK && ok;
+    return allOK ? items : nil;
+}
+
+static NSData *kc_serialize(NSArray *items) {
+    NSDictionary *out = @{@"v": @2, @"items": items ?: @[]};
+    return [NSJSONSerialization dataWithJSONObject:out options:0 error:nil];
+}
+
+static NSUInteger kc_export(NSString *dir) {
+    NSArray *items = kc_collect();
+    if (!items) return 0;
+    NSData *d = kc_serialize(items);
     [d writeToFile:[dir stringByAppendingPathComponent:kRelKeychain] atomically:YES];
     return items.count;
+}
+
+// 内容有变化才落盘：登录成功、切后台、前台轮询都会调，备份时 App 已经退出也不丢凭证。
+static void kc_autodump(void) {
+    NSArray *items = kc_collect();
+    if (!items) {
+        ss_probe("keychain-autodump", @"query failed, skip");
+        return;
+    }
+    NSData *d = kc_serialize(items);
+    NSString *path = [ss_dir() stringByAppendingPathComponent:kRelKeychain];
+    NSData *old = [NSData dataWithContentsOfFile:path];
+    if (old && [old isEqualToData:d]) return;
+    [d writeToFile:path atomically:YES];
+    ss_probe("keychain-autodump", [NSString stringWithFormat:@"items=%lu bytes=%lu",
+                                   (unsigned long)items.count, (unsigned long)d.length]);
+}
+
+// 清空本 App 可访问的全部钥匙串条目（按 class 删，受 access group 限制，碰不到别的 App）。
+static void kc_wipe(void) {
+    NSArray *classes = @[(__bridge id)kSecClassGenericPassword,
+                         (__bridge id)kSecClassInternetPassword,
+                         (__bridge id)kSecClassKey];
+    NSArray *tags = @[@"genp", @"inet", @"keys"];
+    for (NSUInteger i = 0; i < classes.count && i < tags.count; i++) {
+        NSDictionary *q = @{(__bridge id)kSecClass: classes[i]};
+        OSStatus st = SecItemDelete((__bridge CFDictionaryRef)q);
+        ss_probe("keychain-wipe", [NSString stringWithFormat:@"%@ status=%d", tags[i], st]);
+    }
 }
 
 static void kc_import(NSString *dir) {
@@ -241,7 +290,12 @@ static void ss_cmd_poll(void) {
             result[@"ok"] = @YES;
             result[@"count"] = @(n);
         } else if ([action isEqualToString:@"import-keychain"]) {
+            // 先清后导：换环境时不能把上一套凭证留着，否则两套凭证混在一起会被服务器判成异常登录。
+            kc_wipe();
             kc_import(dir);
+            result[@"ok"] = @YES;
+        } else if ([action isEqualToString:@"wipe-keychain"]) {
+            kc_wipe();
             result[@"ok"] = @YES;
         } else {
             result[@"ok"] = @NO;
@@ -265,19 +319,59 @@ static void ss_cmd_listen(void) {
     dispatch_resume(ss_cmd_timer);
 }
 
-// 助手还原时若目标 App 并未运行，会留下 keychain_pending 标记。这里不主动做任何事，
-// 只在用户自己打开 App、注入层随进程加载时补做一次钥匙串导入。
-static void ss_pending_keychain_import(void) {
+// 助手在 App 未运行时只留标记，等用户自己打开 App、注入层随进程加载时补做：
+//   keychain_wipe    → 只清空（新建环境：从"零凭证"开始登新号）
+//   keychain_pending → 先清空再导入（切换备份：整套环境包还原，凭证也跟着走）
+static void ss_pending_keychain_sync(void) {
     NSString *dir = ss_dir();
-    NSString *flag = [dir stringByAppendingPathComponent:@"keychain_pending"];
-    if (![[NSFileManager defaultManager] fileExistsAtPath:flag]) return;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *wipeFlag = [dir stringByAppendingPathComponent:@"keychain_wipe"];
+    NSString *impFlag = [dir stringByAppendingPathComponent:kRelKeychainPending];
+    BOOL wipe = [fm fileExistsAtPath:wipeFlag];
+    BOOL imp = [fm fileExistsAtPath:impFlag];
+    if (!wipe && !imp) return;
     @try {
-        kc_import(dir);
-        ss_probe("keychain-import", @"pending applied");
+        if (wipe) {
+            kc_wipe();
+            ss_probe("keychain-wipe", @"pending applied");
+            [fm removeItemAtPath:wipeFlag error:nil];
+        }
+        if (imp) {
+            if (!wipe) kc_wipe();
+            kc_import(dir);
+            ss_probe("keychain-import", @"pending applied");
+            [fm removeItemAtPath:impFlag error:nil];
+        }
     } @catch (NSException *e) {
         ss_probe("keychain-import", e.reason ?: @"exception");
     }
-    [[NSFileManager defaultManager] removeItemAtPath:flag error:nil];
+}
+
+// 登录成功后凭证就落进钥匙串；这里在切后台/退到多任务/前台轮询时把它抄一份进容器，
+// 于是"登录 → 退出 App → 去 AKUN 隐私清理"这条流程里，备份时 App 已经关了也不会丢凭证。
+static void ss_watch_keychain(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        NSArray *names = @[UIApplicationDidEnterBackgroundNotification,
+                           UIApplicationWillResignActiveNotification,
+                           UIApplicationDidBecomeActiveNotification,
+                           UIApplicationWillTerminateNotification];
+        for (NSString *name in names) {
+            [nc addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) {
+                kc_autodump();
+            }];
+        }
+        dispatch_queue_t q = dispatch_queue_create("switcher.kc", DISPATCH_QUEUE_SERIAL);
+        dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+        dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 15ull * NSEC_PER_SEC),
+                                  15ull * NSEC_PER_SEC, 2ull * NSEC_PER_SEC);
+        dispatch_source_set_event_handler(t, ^{
+            if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
+            kc_autodump();
+        });
+        dispatch_resume(t);
+    });
 }
 
 #pragma mark - C 层 hook（sysctlbyname / uname）
@@ -623,13 +717,14 @@ static void ss_init(void) {
     // 先安装 C 层 hook，再主动读取验证。
     ss_install_c_hooks();
     ss_cmd_listen();
-    // 钥匙串必须在 App 自己读凭证之前就位：构造函数早于 didFinishLaunching，先同步导一次，
+    // 钥匙串必须在 App 自己读凭证之前就位：构造函数早于 didFinishLaunching，先同步做一次，
     // 失败再 1s / 3s 各兜底重试一次（成功后标记被删，后续调用直接返回）。
-    ss_pending_keychain_import();
+    ss_pending_keychain_sync();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ ss_pending_keychain_import(); });
+                   dispatch_get_main_queue(), ^{ ss_pending_keychain_sync(); });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ ss_pending_keychain_import(); });
+                   dispatch_get_main_queue(), ^{ ss_pending_keychain_sync(); });
+    ss_watch_keychain();
     ss_probe("profile", ss_profile().description ?: @"(nil)");
 
     @autoreleasepool {
