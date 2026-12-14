@@ -1754,6 +1754,10 @@ static BOOL ss_zipExtract(NSString *zipPath, NSString *destDir, NSString **errMs
         NSString *out = [destDir stringByAppendingPathComponent:name];
         [fm createDirectoryAtPath:out.stringByDeletingLastPathComponent
       withIntermediateDirectories:YES attributes:nil error:nil];
+        if ([name hasSuffix:@"/"]) {          // 别的工具打的包会带目录项，建目录就行
+            [fm createDirectoryAtPath:out withIntermediateDirectories:YES attributes:nil error:nil];
+            continue;
+        }
         NSData *chunk = [NSData dataWithBytes:p + dataOff length:csize];
         [chunk writeToFile:out atomically:YES];
     }
