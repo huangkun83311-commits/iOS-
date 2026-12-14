@@ -14,6 +14,8 @@
 #import <string.h>
 #import <fcntl.h>
 #import <errno.h>
+#import <mach/mach.h>
+#import <mach/mach_host.h>
 
 static NSString * const kBundleId   = @"cn.10086.app";
 static NSString * const kExecName   = @"ChinaMobile";
@@ -560,26 +562,196 @@ static NSArray<NSDictionary *> *OS_POOL(void) {
 // 定位池：真实城市 + 真实坐标（区级名称）。
 static NSArray<NSDictionary *> *CITY_POOL(void) {
     return @[
-        @{@"name":@"潮州·湘桥区", @"lat":@(23.6567), @"lon":@(116.6226)},
-        @{@"name":@"汕头·金平区", @"lat":@(23.3535), @"lon":@(116.6822)},
-        @{@"name":@"揭阳·榕城区", @"lat":@(23.5497), @"lon":@(116.3728)},
-        @{@"name":@"汕尾·城区",   @"lat":@(22.7862), @"lon":@(115.3753)},
-        @{@"name":@"梅州·梅江区", @"lat":@(24.2886), @"lon":@(116.1225)},
-        @{@"name":@"广州·天河区", @"lat":@(23.1291), @"lon":@(113.2644)},
-        @{@"name":@"深圳·南山区", @"lat":@(22.5431), @"lon":@(114.0579)},
-        @{@"name":@"东莞·南城区", @"lat":@(23.0207), @"lon":@(113.7518)},
-        @{@"name":@"厦门·思明区", @"lat":@(24.4798), @"lon":@(118.0894)},
-        @{@"name":@"福州·鼓楼区", @"lat":@(26.0745), @"lon":@(119.2965)},
-        @{@"name":@"杭州·西湖区", @"lat":@(30.2741), @"lon":@(120.1551)},
-        @{@"name":@"上海·黄浦区", @"lat":@(31.2304), @"lon":@(121.4737)},
-        @{@"name":@"苏州·姑苏区", @"lat":@(31.3110), @"lon":@(120.6175)},
-        @{@"name":@"南京·鼓楼区", @"lat":@(32.0603), @"lon":@(118.7969)},
-        @{@"name":@"成都·锦江区", @"lat":@(30.5728), @"lon":@(104.0668)},
-        @{@"name":@"重庆·渝中区", @"lat":@(29.5630), @"lon":@(106.5516)},
-        @{@"name":@"武汉·武昌区", @"lat":@(30.5467), @"lon":@(114.3162)},
-        @{@"name":@"长沙·岳麓区", @"lat":@(28.2350), @"lon":@(112.9311)},
-        @{@"name":@"北京·朝阳区", @"lat":@(39.9042), @"lon":@(116.4074)},
-        @{@"name":@"西安·雁塔区", @"lat":@(34.3416), @"lon":@(108.9398)},
+        @{@"name":@"海门", @"lat":@(31.89), @"lon":@(121.15)},
+        @{@"name":@"鄂尔多斯", @"lat":@(39.608266), @"lon":@(109.781327)},
+        @{@"name":@"招远", @"lat":@(37.35), @"lon":@(120.38)},
+        @{@"name":@"舟山", @"lat":@(29.985295), @"lon":@(122.207216)},
+        @{@"name":@"齐齐哈尔", @"lat":@(47.33), @"lon":@(123.97)},
+        @{@"name":@"盐城", @"lat":@(33.38), @"lon":@(120.13)},
+        @{@"name":@"赤峰", @"lat":@(42.28), @"lon":@(118.87)},
+        @{@"name":@"青岛", @"lat":@(36.07), @"lon":@(120.33)},
+        @{@"name":@"乳山", @"lat":@(36.89), @"lon":@(121.52)},
+        @{@"name":@"金昌", @"lat":@(38.520089), @"lon":@(102.188043)},
+        @{@"name":@"泉州", @"lat":@(24.93), @"lon":@(118.58)},
+        @{@"name":@"莱西", @"lat":@(36.86), @"lon":@(120.53)},
+        @{@"name":@"日照", @"lat":@(35.42), @"lon":@(119.46)},
+        @{@"name":@"胶南", @"lat":@(35.88), @"lon":@(119.97)},
+        @{@"name":@"南通", @"lat":@(32.08), @"lon":@(121.05)},
+        @{@"name":@"拉萨", @"lat":@(29.97), @"lon":@(91.11)},
+        @{@"name":@"云浮", @"lat":@(22.93), @"lon":@(112.02)},
+        @{@"name":@"梅州", @"lat":@(24.55), @"lon":@(116.1)},
+        @{@"name":@"文登", @"lat":@(37.2), @"lon":@(122.05)},
+        @{@"name":@"上海", @"lat":@(31.22), @"lon":@(121.48)},
+        @{@"name":@"攀枝花", @"lat":@(26.582347), @"lon":@(101.718637)},
+        @{@"name":@"威海", @"lat":@(37.5), @"lon":@(122.1)},
+        @{@"name":@"承德", @"lat":@(40.97), @"lon":@(117.93)},
+        @{@"name":@"厦门", @"lat":@(24.46), @"lon":@(118.1)},
+        @{@"name":@"汕尾", @"lat":@(22.786211), @"lon":@(115.375279)},
+        @{@"name":@"潮州", @"lat":@(23.68), @"lon":@(116.63)},
+        @{@"name":@"丹东", @"lat":@(40.13), @"lon":@(124.37)},
+        @{@"name":@"太仓", @"lat":@(31.45), @"lon":@(121.1)},
+        @{@"name":@"曲靖", @"lat":@(25.51), @"lon":@(103.79)},
+        @{@"name":@"烟台", @"lat":@(37.52), @"lon":@(121.39)},
+        @{@"name":@"福州", @"lat":@(26.08), @"lon":@(119.3)},
+        @{@"name":@"瓦房店", @"lat":@(39.627114), @"lon":@(121.979603)},
+        @{@"name":@"即墨", @"lat":@(36.38), @"lon":@(120.45)},
+        @{@"name":@"抚顺", @"lat":@(41.97), @"lon":@(123.97)},
+        @{@"name":@"玉溪", @"lat":@(24.35), @"lon":@(102.52)},
+        @{@"name":@"张家口", @"lat":@(40.82), @"lon":@(114.87)},
+        @{@"name":@"阳泉", @"lat":@(37.85), @"lon":@(113.57)},
+        @{@"name":@"莱州", @"lat":@(37.177017), @"lon":@(119.942327)},
+        @{@"name":@"湖州", @"lat":@(30.86), @"lon":@(120.1)},
+        @{@"name":@"汕头", @"lat":@(23.39), @"lon":@(116.69)},
+        @{@"name":@"昆山", @"lat":@(31.39), @"lon":@(120.95)},
+        @{@"name":@"宁波", @"lat":@(29.86), @"lon":@(121.56)},
+        @{@"name":@"湛江", @"lat":@(21.270708), @"lon":@(110.359377)},
+        @{@"name":@"揭阳", @"lat":@(23.55), @"lon":@(116.35)},
+        @{@"name":@"荣成", @"lat":@(37.16), @"lon":@(122.41)},
+        @{@"name":@"连云港", @"lat":@(34.59), @"lon":@(119.16)},
+        @{@"name":@"葫芦岛", @"lat":@(40.711052), @"lon":@(120.836932)},
+        @{@"name":@"常熟", @"lat":@(31.64), @"lon":@(120.74)},
+        @{@"name":@"东莞", @"lat":@(23.04), @"lon":@(113.75)},
+        @{@"name":@"河源", @"lat":@(23.73), @"lon":@(114.68)},
+        @{@"name":@"淮安", @"lat":@(33.5), @"lon":@(119.15)},
+        @{@"name":@"泰州", @"lat":@(32.49), @"lon":@(119.9)},
+        @{@"name":@"南宁", @"lat":@(22.84), @"lon":@(108.33)},
+        @{@"name":@"营口", @"lat":@(40.65), @"lon":@(122.18)},
+        @{@"name":@"惠州", @"lat":@(23.09), @"lon":@(114.4)},
+        @{@"name":@"江阴", @"lat":@(31.91), @"lon":@(120.26)},
+        @{@"name":@"蓬莱", @"lat":@(37.8), @"lon":@(120.75)},
+        @{@"name":@"韶关", @"lat":@(24.84), @"lon":@(113.62)},
+        @{@"name":@"嘉峪关", @"lat":@(39.77313), @"lon":@(98.289152)},
+        @{@"name":@"广州", @"lat":@(23.16), @"lon":@(113.23)},
+        @{@"name":@"延安", @"lat":@(36.6), @"lon":@(109.47)},
+        @{@"name":@"太原", @"lat":@(37.87), @"lon":@(112.53)},
+        @{@"name":@"清远", @"lat":@(23.7), @"lon":@(113.01)},
+        @{@"name":@"中山", @"lat":@(22.52), @"lon":@(113.38)},
+        @{@"name":@"昆明", @"lat":@(25.04), @"lon":@(102.73)},
+        @{@"name":@"寿光", @"lat":@(36.86), @"lon":@(118.73)},
+        @{@"name":@"盘锦", @"lat":@(41.119997), @"lon":@(122.070714)},
+        @{@"name":@"长治", @"lat":@(36.18), @"lon":@(113.08)},
+        @{@"name":@"深圳", @"lat":@(22.62), @"lon":@(114.07)},
+        @{@"name":@"珠海", @"lat":@(22.3), @"lon":@(113.52)},
+        @{@"name":@"宿迁", @"lat":@(33.96), @"lon":@(118.3)},
+        @{@"name":@"咸阳", @"lat":@(34.36), @"lon":@(108.72)},
+        @{@"name":@"铜川", @"lat":@(35.09), @"lon":@(109.11)},
+        @{@"name":@"平度", @"lat":@(36.77), @"lon":@(119.97)},
+        @{@"name":@"佛山", @"lat":@(23.05), @"lon":@(113.11)},
+        @{@"name":@"海口", @"lat":@(20.02), @"lon":@(110.35)},
+        @{@"name":@"江门", @"lat":@(22.61), @"lon":@(113.06)},
+        @{@"name":@"章丘", @"lat":@(36.72), @"lon":@(117.53)},
+        @{@"name":@"肇庆", @"lat":@(23.05), @"lon":@(112.44)},
+        @{@"name":@"大连", @"lat":@(38.92), @"lon":@(121.62)},
+        @{@"name":@"临汾", @"lat":@(36.08), @"lon":@(111.5)},
+        @{@"name":@"吴江", @"lat":@(31.16), @"lon":@(120.63)},
+        @{@"name":@"石嘴山", @"lat":@(39.04), @"lon":@(106.39)},
+        @{@"name":@"沈阳", @"lat":@(41.8), @"lon":@(123.38)},
+        @{@"name":@"苏州", @"lat":@(31.32), @"lon":@(120.62)},
+        @{@"name":@"茂名", @"lat":@(21.68), @"lon":@(110.88)},
+        @{@"name":@"嘉兴", @"lat":@(30.77), @"lon":@(120.76)},
+        @{@"name":@"长春", @"lat":@(43.88), @"lon":@(125.35)},
+        @{@"name":@"胶州", @"lat":@(36.264622), @"lon":@(120.03336)},
+        @{@"name":@"银川", @"lat":@(38.47), @"lon":@(106.27)},
+        @{@"name":@"张家港", @"lat":@(31.875428), @"lon":@(120.555821)},
+        @{@"name":@"三门峡", @"lat":@(34.76), @"lon":@(111.19)},
+        @{@"name":@"锦州", @"lat":@(41.13), @"lon":@(121.15)},
+        @{@"name":@"南昌", @"lat":@(28.68), @"lon":@(115.89)},
+        @{@"name":@"柳州", @"lat":@(24.33), @"lon":@(109.4)},
+        @{@"name":@"三亚", @"lat":@(18.252847), @"lon":@(109.511909)},
+        @{@"name":@"自贡", @"lat":@(29.33903), @"lon":@(104.778442)},
+        @{@"name":@"吉林", @"lat":@(43.87), @"lon":@(126.57)},
+        @{@"name":@"阳江", @"lat":@(21.85), @"lon":@(111.95)},
+        @{@"name":@"泸州", @"lat":@(28.91), @"lon":@(105.39)},
+        @{@"name":@"西宁", @"lat":@(36.56), @"lon":@(101.74)},
+        @{@"name":@"宜宾", @"lat":@(29.77), @"lon":@(104.56)},
+        @{@"name":@"呼和浩特", @"lat":@(40.82), @"lon":@(111.65)},
+        @{@"name":@"成都", @"lat":@(30.67), @"lon":@(104.06)},
+        @{@"name":@"大同", @"lat":@(40.12), @"lon":@(113.3)},
+        @{@"name":@"镇江", @"lat":@(32.2), @"lon":@(119.44)},
+        @{@"name":@"桂林", @"lat":@(25.29), @"lon":@(110.28)},
+        @{@"name":@"张家界", @"lat":@(29.117096), @"lon":@(110.479191)},
+        @{@"name":@"宜兴", @"lat":@(31.36), @"lon":@(119.82)},
+        @{@"name":@"北海", @"lat":@(21.49), @"lon":@(109.12)},
+        @{@"name":@"西安", @"lat":@(34.27), @"lon":@(108.95)},
+        @{@"name":@"金坛", @"lat":@(31.74), @"lon":@(119.56)},
+        @{@"name":@"东营", @"lat":@(37.46), @"lon":@(118.49)},
+        @{@"name":@"牡丹江", @"lat":@(44.6), @"lon":@(129.58)},
+        @{@"name":@"遵义", @"lat":@(27.7), @"lon":@(106.9)},
+        @{@"name":@"绍兴", @"lat":@(30.01), @"lon":@(120.58)},
+        @{@"name":@"扬州", @"lat":@(32.39), @"lon":@(119.42)},
+        @{@"name":@"常州", @"lat":@(31.79), @"lon":@(119.95)},
+        @{@"name":@"潍坊", @"lat":@(36.62), @"lon":@(119.1)},
+        @{@"name":@"重庆", @"lat":@(29.59), @"lon":@(106.54)},
+        @{@"name":@"台州", @"lat":@(28.656386), @"lon":@(121.420757)},
+        @{@"name":@"南京", @"lat":@(32.04), @"lon":@(118.78)},
+        @{@"name":@"滨州", @"lat":@(37.36), @"lon":@(118.03)},
+        @{@"name":@"贵阳", @"lat":@(26.57), @"lon":@(106.71)},
+        @{@"name":@"无锡", @"lat":@(31.59), @"lon":@(120.29)},
+        @{@"name":@"本溪", @"lat":@(41.3), @"lon":@(123.73)},
+        @{@"name":@"克拉玛依", @"lat":@(45.59), @"lon":@(84.77)},
+        @{@"name":@"渭南", @"lat":@(34.52), @"lon":@(109.5)},
+        @{@"name":@"马鞍山", @"lat":@(31.56), @"lon":@(118.48)},
+        @{@"name":@"宝鸡", @"lat":@(34.38), @"lon":@(107.15)},
+        @{@"name":@"焦作", @"lat":@(35.24), @"lon":@(113.21)},
+        @{@"name":@"句容", @"lat":@(31.95), @"lon":@(119.16)},
+        @{@"name":@"北京", @"lat":@(39.92), @"lon":@(116.46)},
+        @{@"name":@"徐州", @"lat":@(34.26), @"lon":@(117.2)},
+        @{@"name":@"衡水", @"lat":@(37.72), @"lon":@(115.72)},
+        @{@"name":@"包头", @"lat":@(40.58), @"lon":@(110)},
+        @{@"name":@"绵阳", @"lat":@(31.48), @"lon":@(104.73)},
+        @{@"name":@"乌鲁木齐", @"lat":@(43.77), @"lon":@(87.68)},
+        @{@"name":@"枣庄", @"lat":@(34.86), @"lon":@(117.57)},
+        @{@"name":@"杭州", @"lat":@(30.26), @"lon":@(120.19)},
+        @{@"name":@"淄博", @"lat":@(36.78), @"lon":@(118.05)},
+        @{@"name":@"鞍山", @"lat":@(41.12), @"lon":@(122.85)},
+        @{@"name":@"溧阳", @"lat":@(31.43), @"lon":@(119.48)},
+        @{@"name":@"库尔勒", @"lat":@(41.68), @"lon":@(86.06)},
+        @{@"name":@"安阳", @"lat":@(36.1), @"lon":@(114.35)},
+        @{@"name":@"开封", @"lat":@(34.79), @"lon":@(114.35)},
+        @{@"name":@"济南", @"lat":@(36.65), @"lon":@(117)},
+        @{@"name":@"德阳", @"lat":@(31.13), @"lon":@(104.37)},
+        @{@"name":@"温州", @"lat":@(28.01), @"lon":@(120.65)},
+        @{@"name":@"九江", @"lat":@(29.71), @"lon":@(115.97)},
+        @{@"name":@"邯郸", @"lat":@(36.6), @"lon":@(114.47)},
+        @{@"name":@"临安", @"lat":@(30.23), @"lon":@(119.72)},
+        @{@"name":@"兰州", @"lat":@(36.03), @"lon":@(103.73)},
+        @{@"name":@"沧州", @"lat":@(38.33), @"lon":@(116.83)},
+        @{@"name":@"临沂", @"lat":@(35.05), @"lon":@(118.35)},
+        @{@"name":@"南充", @"lat":@(30.837793), @"lon":@(106.110698)},
+        @{@"name":@"天津", @"lat":@(39.13), @"lon":@(117.2)},
+        @{@"name":@"富阳", @"lat":@(30.07), @"lon":@(119.95)},
+        @{@"name":@"泰安", @"lat":@(36.18), @"lon":@(117.13)},
+        @{@"name":@"诸暨", @"lat":@(29.71), @"lon":@(120.23)},
+        @{@"name":@"郑州", @"lat":@(34.76), @"lon":@(113.65)},
+        @{@"name":@"哈尔滨", @"lat":@(45.75), @"lon":@(126.63)},
+        @{@"name":@"聊城", @"lat":@(36.45), @"lon":@(115.97)},
+        @{@"name":@"芜湖", @"lat":@(31.33), @"lon":@(118.38)},
+        @{@"name":@"唐山", @"lat":@(39.63), @"lon":@(118.02)},
+        @{@"name":@"平顶山", @"lat":@(33.75), @"lon":@(113.29)},
+        @{@"name":@"邢台", @"lat":@(37.05), @"lon":@(114.48)},
+        @{@"name":@"德州", @"lat":@(37.45), @"lon":@(116.29)},
+        @{@"name":@"济宁", @"lat":@(35.38), @"lon":@(116.59)},
+        @{@"name":@"荆州", @"lat":@(30.335165), @"lon":@(112.239741)},
+        @{@"name":@"宜昌", @"lat":@(30.7), @"lon":@(111.3)},
+        @{@"name":@"义乌", @"lat":@(29.32), @"lon":@(120.06)},
+        @{@"name":@"丽水", @"lat":@(28.45), @"lon":@(119.92)},
+        @{@"name":@"洛阳", @"lat":@(34.7), @"lon":@(112.44)},
+        @{@"name":@"秦皇岛", @"lat":@(39.95), @"lon":@(119.57)},
+        @{@"name":@"株洲", @"lat":@(27.83), @"lon":@(113.16)},
+        @{@"name":@"石家庄", @"lat":@(38.03), @"lon":@(114.48)},
+        @{@"name":@"莱芜", @"lat":@(36.19), @"lon":@(117.67)},
+        @{@"name":@"常德", @"lat":@(29.05), @"lon":@(111.69)},
+        @{@"name":@"保定", @"lat":@(38.85), @"lon":@(115.48)},
+        @{@"name":@"湘潭", @"lat":@(27.87), @"lon":@(112.91)},
+        @{@"name":@"金华", @"lat":@(29.12), @"lon":@(119.64)},
+        @{@"name":@"岳阳", @"lat":@(29.37), @"lon":@(113.09)},
+        @{@"name":@"长沙", @"lat":@(28.21), @"lon":@(113)},
+        @{@"name":@"衢州", @"lat":@(28.97), @"lon":@(118.88)},
+        @{@"name":@"廊坊", @"lat":@(39.53), @"lon":@(116.7)},
+        @{@"name":@"菏泽", @"lat":@(35.23375), @"lon":@(115.480656)},
+        @{@"name":@"合肥", @"lat":@(31.86), @"lon":@(117.27)},
+        @{@"name":@"武汉", @"lat":@(30.52), @"lon":@(114.31)},
+        @{@"name":@"大庆", @"lat":@(46.58), @"lon":@(125.03)},
     ];
 }
 // SSID 池：国内真实路由器/光猫默认命名习惯，后缀补十六进制。
@@ -1074,6 +1246,112 @@ static NSDictionary *cmdReset(void) {
     return @{@"ok": @YES, @"msg": msg, @"saved": savedName, @"env": envName};
 }
 
+#pragma mark - 系统状态（存储 / 内存 / 外网 IP / 归属地）
+
+static NSString * const kNetCache = @"/var/mobile/Switcher/netinfo.json";
+
+static NSDictionary *httpJSON(NSString *url, NSTimeInterval timeout) {
+    NSURL *u = [NSURL URLWithString:url];
+    if (!u) return nil;
+    NSMutableURLRequest *rq = [NSMutableURLRequest requestWithURL:u];
+    rq.timeoutInterval = timeout;
+    __block NSDictionary *out = nil;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    NSURLSessionDataTask *t = [[NSURLSession sharedSession] dataTaskWithRequest:rq
+        completionHandler:^(NSData *d, NSURLResponse *rp, NSError *e) {
+            if (d.length) {
+                id o = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+                if ([o isKindOfClass:NSDictionary.class]) out = o;
+            }
+            dispatch_semaphore_signal(sem);
+        }];
+    [t resume];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)));
+    return out;
+}
+
+// 外网 IP + 归属地：缓存 15 分钟；联网失败就沿用旧值，绝不阻塞界面其它信息。
+static NSDictionary *netInfo(void) {
+    NSDictionary *cache = nil;
+    NSData *cd = [NSData dataWithContentsOfFile:kNetCache];
+    if (cd) {
+        id o = [NSJSONSerialization JSONObjectWithData:cd options:0 error:nil];
+        if ([o isKindOfClass:NSDictionary.class]) cache = o;
+    }
+    NSTimeInterval ts = [cache[@"ts"] doubleValue];
+    if (cache[@"ip"] && [[NSDate date] timeIntervalSince1970] - ts < 900) return cache;
+
+    NSDictionary *j = httpJSON(@"http://ip-api.com/json/?lang=zh-CN&fields=status,country,countryCode,regionName,city,isp,query", 4.0);
+    NSMutableDictionary *m = [NSMutableDictionary dictionary];
+    if ([j[@"status"] isEqualToString:@"success"] && j[@"query"]) {
+        m[@"ip"] = j[@"query"];
+        m[@"country"] = j[@"countryCode"] ?: @"";
+        m[@"region"] = j[@"regionName"] ?: @"";
+        m[@"city"] = j[@"city"] ?: @"";
+        m[@"isp"] = j[@"isp"] ?: @"";
+        j = m;
+    } else {
+        j = httpJSON(@"https://ipapi.co/json/", 4.0);
+        m = [NSMutableDictionary dictionary];
+        if (j[@"ip"]) {
+            m[@"country"] = j[@"country_code"] ?: @"";
+            m[@"region"] = j[@"region"] ?: @"";
+            m[@"city"] = j[@"city"] ?: @"";
+            m[@"isp"] = j[@"org"] ?: @"";
+        } else {
+            j = httpJSON(@"https://ipinfo.io/json", 4.0);
+            m = [NSMutableDictionary dictionary];
+            if (j[@"ip"]) {
+                m[@"country"] = j[@"country"] ?: @"";
+                m[@"region"] = j[@"region"] ?: @"";
+                m[@"city"] = j[@"city"] ?: @"";
+                m[@"isp"] = j[@"org"] ?: @"";
+            }
+        }
+    }
+    if (j[@"ip"]) {
+        m[@"ip"] = j[@"ip"];
+        m[@"ts"] = @([[NSDate date] timeIntervalSince1970]);
+        NSData *d = [NSJSONSerialization dataWithJSONObject:m options:0 error:nil];
+        [d writeToFile:kNetCache atomically:YES];
+        return [m copy];
+    }
+    return cache ?: @{};
+}
+
+static NSDictionary *sysSnapshot(NSDictionary *profile) {
+    NSDictionary *attr = [[NSFileManager defaultManager] attributesOfFileSystemForPath:@"/var/mobile" error:nil];
+    unsigned long long diskTotal = [attr[NSFileSystemSize] unsignedLongLongValue];
+    unsigned long long diskFree  = [attr[NSFileSystemFreeSize] unsignedLongLongValue];
+    if (!diskTotal) {
+        attr = [[NSFileManager defaultManager] attributesOfFileSystemForPath:@"/" error:nil];
+        diskTotal = [attr[NSFileSystemSize] unsignedLongLongValue];
+        diskFree  = [attr[NSFileSystemFreeSize] unsignedLongLongValue];
+    }
+
+    unsigned long long memTotal = [[NSProcessInfo processInfo] physicalMemory];
+    unsigned long long memFree = 0;
+    mach_port_t host = mach_host_self();
+    vm_size_t pageSize = 0;
+    host_page_size(host, &pageSize);
+    vm_statistics64_data_t vmstat;
+    mach_msg_type_number_t cnt = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vmstat, &cnt) == KERN_SUCCESS) {
+        memFree = ((unsigned long long)vmstat.free_count
+                   + (unsigned long long)vmstat.inactive_count
+                   + (unsigned long long)vmstat.speculative_count) * (unsigned long long)pageSize;
+    }
+
+    NSDictionary *net = netInfo();
+    return @{@"diskTotal": @(diskTotal), @"diskFree": @(diskFree),
+             @"memTotal": @(memTotal), @"memFree": @(memFree),
+             @"ip": net[@"ip"] ?: @"", @"ipCountry": net[@"country"] ?: @"",
+             @"ipRegion": net[@"region"] ?: @"", @"ipCity": net[@"city"] ?: @"",
+             @"isp": net[@"isp"] ?: @"",
+             @"lat": profile[@"latitude"] ?: @0, @"lon": profile[@"longitude"] ?: @0,
+             @"location": profile[@"locationName"] ?: @""};
+}
+
 #pragma mark - 命令分发
 
 static NSDictionary *handleCommand(NSDictionary *req) {
@@ -1102,6 +1380,7 @@ static NSDictionary *handleCommand(NSDictionary *req) {
         NSDictionary *profile = ensureProfile(dir, acc[@"account"] ?: @"");
         NSMutableDictionary *resp = [@{@"ok": @YES, @"account": acc} mutableCopy];
         if (profile.count) resp[@"profile"] = profile;
+        resp[@"sys"] = sysSnapshot(profile ?: @{});
         resp[@"active"] = act;
         return [resp copy];
     } else if ([cmd isEqualToString:@"list"]) {

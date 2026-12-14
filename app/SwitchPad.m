@@ -107,7 +107,14 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 
 #pragma mark - 主控制器
 
-@interface RootVC : UIViewController <UITableViewDataSource, UITableViewDelegate>
+static NSString *fmtSize(unsigned long long b) {
+    double gb = b / 1000000000.0;
+    if (gb >= 10) return [NSString stringWithFormat:@"%.0f GB", gb];
+    if (gb >= 1)  return [NSString stringWithFormat:@"%.1f GB", gb];
+    return [NSString stringWithFormat:@"%.0f MB", b / 1000000.0];
+}
+
+@interface RootVC : UIViewController <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate>
 @property (nonatomic, strong) UIScrollView *scroll;
 @property (nonatomic, strong) UIView *homePanel;
 @property (nonatomic, strong) UIView *backupPanel;
@@ -121,6 +128,22 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 @property (nonatomic, strong) UILabel *devModel;
 @property (nonatomic, strong) UILabel *devOs;
 @property (nonatomic, strong) UILabel *statLabel;
+// 首页卡片：环境 / IP / 归属地 / 定位 / 存储 / 内存
+@property (nonatomic, strong) UILabel *envLabel;
+@property (nonatomic, strong) UILabel *ipLabel;
+@property (nonatomic, strong) UILabel *addrLabel;
+@property (nonatomic, strong) UILabel *locLabel;
+@property (nonatomic, strong) UILabel *diskPctLabel;
+@property (nonatomic, strong) UILabel *diskText;
+@property (nonatomic, strong) UIProgressView *diskBar;
+@property (nonatomic, strong) UILabel *memPctLabel;
+@property (nonatomic, strong) UIProgressView *memBar;
+// 备份列表工具条
+@property (nonatomic, strong) UIButton *sortBtn;
+@property (nonatomic, assign) BOOL sortLatest;
+@property (nonatomic, copy) NSString *keyword;
+@property (nonatomic, strong) NSDictionary *sysInfo;
+@property (nonatomic, strong) NSDictionary *profile;
 @property (nonatomic, strong) UIButton *tabHome, *tabBackup;
 @end
 
@@ -229,40 +252,179 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     UIView *panel = [[UIView alloc] init];
     panel.translatesAutoresizingMaskIntoConstraints = NO;
 
-    UILabel *title = label(@"支持与授权", 20, cText(), UIFontWeightBold);
-    [panel addSubview:title];
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 12;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [panel addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.topAnchor constraintEqualToAnchor:panel.topAnchor constant:4],
+        [stack.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor],
+    ]];
+
+    // 标题行
+    UIView *head = [[UIView alloc] init];
+    UILabel *title = label(@"云控环境", 22, cText(), UIFontWeightBold);
+    [head addSubview:title];
     UIButton *mode = [UIButton buttonWithType:UIButtonTypeSystem];
     [mode setTitle:@"增强模式 ▾" forState:UIControlStateNormal];
     [mode setTitleColor:cOrange() forState:UIControlStateNormal];
-    mode.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    mode.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     mode.layer.borderWidth = 1;
     mode.layer.borderColor = cOrange().CGColor;
     mode.layer.cornerRadius = 12;
+    mode.contentEdgeInsets = UIEdgeInsetsMake(5, 12, 5, 12);
     mode.translatesAutoresizingMaskIntoConstraints = NO;
-    [panel addSubview:mode];
+    [head addSubview:mode];
+    [NSLayoutConstraint activateConstraints:@[
+        [title.topAnchor constraintEqualToAnchor:head.topAnchor constant:6],
+        [title.leadingAnchor constraintEqualToAnchor:head.leadingAnchor constant:4],
+        [title.bottomAnchor constraintEqualToAnchor:head.bottomAnchor constant:-6],
+        [mode.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
+        [mode.trailingAnchor constraintEqualToAnchor:head.trailingAnchor constant:-4],
+    ]];
+    [stack addArrangedSubview:head];
 
-    UIView *ann = cardView();
-    ann.backgroundColor = [UIColor colorWithRed:0.918 green:0.953 blue:1.0 alpha:1];
-    UILabel *annText = label(@"公告 · 遇到应用适配问题请联系代理", 14, cBlue(), UIFontWeightRegular);
-    [ann addSubview:annText];
-    [panel addSubview:ann];
+    // ① 环境卡：当前环境 + 外网 IP + 归属地 + 定位
+    UIView *env = cardView();
+    UIView *envIcon = [[UIView alloc] init];
+    envIcon.backgroundColor = [cBlue() colorWithAlphaComponent:0.12];
+    envIcon.layer.cornerRadius = 14;
+    envIcon.translatesAutoresizingMaskIntoConstraints = NO;
+    [env addSubview:envIcon];
+    UILabel *envGlyph = label(@"移", 20, cBlue(), UIFontWeightBold);
+    envGlyph.textAlignment = NSTextAlignmentCenter;
+    [envIcon addSubview:envGlyph];
 
+    self.envLabel = label(@"全新环境", 17, cText(), UIFontWeightBold);
+    self.ipLabel = label(@"IP —", 13, cText(), UIFontWeightRegular);
+    self.addrLabel = label(@"归属地 —", 13, cSub(), UIFontWeightRegular);
+    self.locLabel = label(@"定位 —", 13, cSub(), UIFontWeightRegular);
+    [env addSubview:self.envLabel];
+    [env addSubview:self.ipLabel];
+    [env addSubview:self.addrLabel];
+    [env addSubview:self.locLabel];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [envIcon.topAnchor constraintEqualToAnchor:env.topAnchor constant:14],
+        [envIcon.leadingAnchor constraintEqualToAnchor:env.leadingAnchor constant:14],
+        [envIcon.widthAnchor constraintEqualToConstant:52],
+        [envIcon.heightAnchor constraintEqualToConstant:52],
+        [envGlyph.centerXAnchor constraintEqualToAnchor:envIcon.centerXAnchor],
+        [envGlyph.centerYAnchor constraintEqualToAnchor:envIcon.centerYAnchor],
+
+        [self.envLabel.topAnchor constraintEqualToAnchor:env.topAnchor constant:14],
+        [self.envLabel.leadingAnchor constraintEqualToAnchor:envIcon.trailingAnchor constant:12],
+        [self.envLabel.trailingAnchor constraintEqualToAnchor:env.trailingAnchor constant:-14],
+        [self.ipLabel.topAnchor constraintEqualToAnchor:self.envLabel.bottomAnchor constant:5],
+        [self.ipLabel.leadingAnchor constraintEqualToAnchor:self.envLabel.leadingAnchor],
+        [self.ipLabel.trailingAnchor constraintEqualToAnchor:self.envLabel.trailingAnchor],
+        [self.addrLabel.topAnchor constraintEqualToAnchor:self.ipLabel.bottomAnchor constant:3],
+        [self.addrLabel.leadingAnchor constraintEqualToAnchor:self.envLabel.leadingAnchor],
+        [self.addrLabel.trailingAnchor constraintEqualToAnchor:self.envLabel.trailingAnchor],
+        [self.locLabel.topAnchor constraintEqualToAnchor:self.addrLabel.bottomAnchor constant:3],
+        [self.locLabel.leadingAnchor constraintEqualToAnchor:self.envLabel.leadingAnchor],
+        [self.locLabel.trailingAnchor constraintEqualToAnchor:self.envLabel.trailingAnchor],
+        [self.locLabel.bottomAnchor constraintEqualToAnchor:env.bottomAnchor constant:-14],
+    ]];
+    [stack addArrangedSubview:env];
+
+    // ② 存储卡
+    UIView *disk = cardView();
+    UILabel *diskTitle = label(@"存储空间", 15, cText(), UIFontWeightSemibold);
+    self.diskPctLabel = label(@"—", 15, cBlue(), UIFontWeightBold);
+    self.diskPctLabel.textAlignment = NSTextAlignmentRight;
+    self.diskBar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    self.diskBar.progressTintColor = cBlue();
+    self.diskBar.trackTintColor = [UIColor colorWithWhite:0.92 alpha:1];
+    self.diskBar.layer.cornerRadius = 3;
+    self.diskBar.clipsToBounds = YES;
+    self.diskBar.translatesAutoresizingMaskIntoConstraints = NO;
+    self.diskText = label(@"已用 — · 剩余 — · 共 —", 12, cSub(), UIFontWeightRegular);
+    [disk addSubview:diskTitle];
+    [disk addSubview:self.diskPctLabel];
+    [disk addSubview:self.diskBar];
+    [disk addSubview:self.diskText];
+    [NSLayoutConstraint activateConstraints:@[
+        [diskTitle.topAnchor constraintEqualToAnchor:disk.topAnchor constant:14],
+        [diskTitle.leadingAnchor constraintEqualToAnchor:disk.leadingAnchor constant:14],
+        [self.diskPctLabel.centerYAnchor constraintEqualToAnchor:diskTitle.centerYAnchor],
+        [self.diskPctLabel.trailingAnchor constraintEqualToAnchor:disk.trailingAnchor constant:-14],
+        [self.diskBar.topAnchor constraintEqualToAnchor:diskTitle.bottomAnchor constant:10],
+        [self.diskBar.leadingAnchor constraintEqualToAnchor:disk.leadingAnchor constant:14],
+        [self.diskBar.trailingAnchor constraintEqualToAnchor:disk.trailingAnchor constant:-14],
+        [self.diskBar.heightAnchor constraintEqualToConstant:6],
+        [self.diskText.topAnchor constraintEqualToAnchor:self.diskBar.bottomAnchor constant:8],
+        [self.diskText.leadingAnchor constraintEqualToAnchor:disk.leadingAnchor constant:14],
+        [self.diskText.trailingAnchor constraintEqualToAnchor:disk.trailingAnchor constant:-14],
+        [self.diskText.bottomAnchor constraintEqualToAnchor:disk.bottomAnchor constant:-14],
+    ]];
+    [stack addArrangedSubview:disk];
+
+    // ③ 内存卡
+    UIView *mem = cardView();
+    UILabel *memTitle = label(@"运行内存", 15, cText(), UIFontWeightSemibold);
+    self.memPctLabel = label(@"—", 14, cSub(), UIFontWeightRegular);
+    self.memPctLabel.textAlignment = NSTextAlignmentRight;
+    self.memBar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    self.memBar.progressTintColor = [UIColor colorWithRed:0.16 green:0.71 blue:0.45 alpha:1];
+    self.memBar.trackTintColor = [UIColor colorWithWhite:0.92 alpha:1];
+    self.memBar.layer.cornerRadius = 3;
+    self.memBar.clipsToBounds = YES;
+    self.memBar.translatesAutoresizingMaskIntoConstraints = NO;
+    [mem addSubview:memTitle];
+    [mem addSubview:self.memPctLabel];
+    [mem addSubview:self.memBar];
+    [NSLayoutConstraint activateConstraints:@[
+        [memTitle.topAnchor constraintEqualToAnchor:mem.topAnchor constant:14],
+        [memTitle.leadingAnchor constraintEqualToAnchor:mem.leadingAnchor constant:14],
+        [self.memPctLabel.centerYAnchor constraintEqualToAnchor:memTitle.centerYAnchor],
+        [self.memPctLabel.trailingAnchor constraintEqualToAnchor:mem.trailingAnchor constant:-14],
+        [self.memBar.topAnchor constraintEqualToAnchor:memTitle.bottomAnchor constant:10],
+        [self.memBar.leadingAnchor constraintEqualToAnchor:mem.leadingAnchor constant:14],
+        [self.memBar.trailingAnchor constraintEqualToAnchor:mem.trailingAnchor constant:-14],
+        [self.memBar.heightAnchor constraintEqualToConstant:6],
+        [self.memBar.bottomAnchor constraintEqualToAnchor:mem.bottomAnchor constant:-16],
+    ]];
+    [stack addArrangedSubview:mem];
+
+    // ④ 设备信息卡
     UIView *dev = cardView();
     UILabel *devTitle = label(@"设备信息", 16, cText(), UIFontWeightSemibold);
-    self.devModel = label(@"—", 14, cText(), UIFontWeightRegular);
-    self.devOs = label(@"—", 14, cText(), UIFontWeightRegular);
+    self.devModel = label(@"—", 14, cSub(), UIFontWeightRegular);
+    self.devModel.textAlignment = NSTextAlignmentRight;
     [dev addSubview:devTitle];
     [dev addSubview:self.devModel];
-    [dev addSubview:self.devOs];
-    [panel addSubview:dev];
+    [NSLayoutConstraint activateConstraints:@[
+        [devTitle.topAnchor constraintEqualToAnchor:dev.topAnchor constant:16],
+        [devTitle.leadingAnchor constraintEqualToAnchor:dev.leadingAnchor constant:14],
+        [self.devModel.centerYAnchor constraintEqualToAnchor:devTitle.centerYAnchor],
+        [self.devModel.trailingAnchor constraintEqualToAnchor:dev.trailingAnchor constant:-14],
+        [self.devModel.leadingAnchor constraintGreaterThanOrEqualToAnchor:devTitle.trailingAnchor constant:8],
+        [devTitle.bottomAnchor constraintEqualToAnchor:dev.bottomAnchor constant:-16],
+    ]];
+    [stack addArrangedSubview:dev];
 
+    // ⑤ 目标应用卡
     UIView *target = cardView();
     UILabel *tTitle = label(@"目标应用", 16, cText(), UIFontWeightSemibold);
-    self.homeTarget = label(@"—", 13, cSub(), UIFontWeightRegular);
+    self.homeTarget = label(@"中国移动 · cn.10086.app", 13, cSub(), UIFontWeightRegular);
     [target addSubview:tTitle];
     [target addSubview:self.homeTarget];
-    [panel addSubview:target];
+    [NSLayoutConstraint activateConstraints:@[
+        [tTitle.topAnchor constraintEqualToAnchor:target.topAnchor constant:16],
+        [tTitle.leadingAnchor constraintEqualToAnchor:target.leadingAnchor constant:14],
+        [self.homeTarget.topAnchor constraintEqualToAnchor:tTitle.bottomAnchor constant:4],
+        [self.homeTarget.leadingAnchor constraintEqualToAnchor:target.leadingAnchor constant:14],
+        [self.homeTarget.trailingAnchor constraintEqualToAnchor:target.trailingAnchor constant:-14],
+        [self.homeTarget.bottomAnchor constraintEqualToAnchor:target.bottomAnchor constant:-16],
+    ]];
+    [stack addArrangedSubview:target];
 
+    // ⑥ 操作按钮
+    UIView *btnRow = [[UIView alloc] init];
     UIButton *clean = [UIButton buttonWithType:UIButtonTypeSystem];
     [clean setTitle:@"✨ 隐私清理" forState:UIControlStateNormal];
     [clean setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
@@ -271,7 +433,7 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     clean.layer.cornerRadius = 16;
     clean.translatesAutoresizingMaskIntoConstraints = NO;
     [clean addTarget:self action:@selector(doReset) forControlEvents:UIControlEventTouchUpInside];
-    [panel addSubview:clean];
+    [btnRow addSubview:clean];
 
     UIButton *raw = [UIButton buttonWithType:UIButtonTypeSystem];
     [raw setTitle:@"↺ 原始机器" forState:UIControlStateNormal];
@@ -281,55 +443,21 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     raw.layer.cornerRadius = 16;
     raw.translatesAutoresizingMaskIntoConstraints = NO;
     [raw addTarget:self action:@selector(placeholder:) forControlEvents:UIControlEventTouchUpInside];
-    [panel addSubview:raw];
+    [btnRow addSubview:raw];
 
     [NSLayoutConstraint activateConstraints:@[
-        [title.topAnchor constraintEqualToAnchor:panel.topAnchor constant:10],
-        [title.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:4],
-        [mode.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
-        [mode.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-4],
-
-        [ann.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:16],
-        [ann.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
-        [ann.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
-        [annText.leadingAnchor constraintEqualToAnchor:ann.leadingAnchor constant:14],
-        [annText.trailingAnchor constraintEqualToAnchor:ann.trailingAnchor constant:-14],
-        [annText.topAnchor constraintEqualToAnchor:ann.topAnchor constant:12],
-        [annText.bottomAnchor constraintEqualToAnchor:ann.bottomAnchor constant:-12],
-
-        [dev.topAnchor constraintEqualToAnchor:ann.bottomAnchor constant:12],
-        [dev.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
-        [dev.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
-        [devTitle.topAnchor constraintEqualToAnchor:dev.topAnchor constant:16],
-        [devTitle.leadingAnchor constraintEqualToAnchor:dev.leadingAnchor constant:14],
-        [self.devModel.topAnchor constraintEqualToAnchor:devTitle.bottomAnchor constant:6],
-        [self.devModel.trailingAnchor constraintEqualToAnchor:dev.trailingAnchor constant:-14],
-        [self.devModel.leadingAnchor constraintEqualToAnchor:dev.leadingAnchor constant:14],
-        [self.devOs.topAnchor constraintEqualToAnchor:self.devModel.bottomAnchor constant:4],
-        [self.devOs.trailingAnchor constraintEqualToAnchor:dev.trailingAnchor constant:-14],
-        [self.devOs.leadingAnchor constraintEqualToAnchor:dev.leadingAnchor constant:14],
-        [self.devOs.bottomAnchor constraintEqualToAnchor:dev.bottomAnchor constant:-16],
-
-        [target.topAnchor constraintEqualToAnchor:dev.bottomAnchor constant:12],
-        [target.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
-        [target.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
-        [tTitle.topAnchor constraintEqualToAnchor:target.topAnchor constant:16],
-        [tTitle.leadingAnchor constraintEqualToAnchor:target.leadingAnchor constant:14],
-        [self.homeTarget.topAnchor constraintEqualToAnchor:tTitle.bottomAnchor constant:3],
-        [self.homeTarget.leadingAnchor constraintEqualToAnchor:target.leadingAnchor constant:14],
-        [self.homeTarget.bottomAnchor constraintEqualToAnchor:target.bottomAnchor constant:-16],
-
-        [clean.topAnchor constraintEqualToAnchor:target.bottomAnchor constant:16],
-        [clean.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
-        [clean.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor],
+        [clean.leadingAnchor constraintEqualToAnchor:btnRow.leadingAnchor],
+        [clean.topAnchor constraintEqualToAnchor:btnRow.topAnchor],
+        [clean.bottomAnchor constraintEqualToAnchor:btnRow.bottomAnchor],
         [clean.heightAnchor constraintEqualToConstant:52],
-        [raw.topAnchor constraintEqualToAnchor:target.bottomAnchor constant:16],
-        [raw.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
-        [raw.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor],
-        [raw.heightAnchor constraintEqualToConstant:52],
-        [clean.trailingAnchor constraintEqualToAnchor:raw.leadingAnchor constant:-12],
+        [raw.leadingAnchor constraintEqualToAnchor:clean.trailingAnchor constant:12],
+        [raw.trailingAnchor constraintEqualToAnchor:btnRow.trailingAnchor],
+        [raw.topAnchor constraintEqualToAnchor:btnRow.topAnchor],
+        [raw.bottomAnchor constraintEqualToAnchor:btnRow.bottomAnchor],
         [raw.widthAnchor constraintEqualToAnchor:clean.widthAnchor],
     ]];
+    [stack addArrangedSubview:btnRow];
+
     return panel;
 }
 
@@ -337,7 +465,40 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     UIView *panel = [[UIView alloc] init];
     panel.translatesAutoresizingMaskIntoConstraints = NO;
 
-    self.statLabel = label(@"共 0 条备份 · 当前第 0 条", 14, cSub(), UIFontWeightRegular);
+    UILabel *title = label(@"备份记录", 22, cText(), UIFontWeightBold);
+    [panel addSubview:title];
+
+    self.sortBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.sortBtn setTitle:@"⇅ 最新在前" forState:UIControlStateNormal];
+    [self.sortBtn setTitleColor:cBlue() forState:UIControlStateNormal];
+    self.sortBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    self.sortBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.sortBtn addTarget:self action:@selector(toggleSort) forControlEvents:UIControlEventTouchUpInside];
+    [panel addSubview:self.sortBtn];
+
+    UIButton *reload = [UIButton buttonWithType:UIButtonTypeSystem];
+    [reload setTitle:@"刷新" forState:UIControlStateNormal];
+    [reload setTitleColor:cBlue() forState:UIControlStateNormal];
+    reload.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    reload.translatesAutoresizingMaskIntoConstraints = NO;
+    [reload addTarget:self action:@selector(reloadList) forControlEvents:UIControlEventTouchUpInside];
+    [panel addSubview:reload];
+
+    UITextField *search = [[UITextField alloc] init];
+    search.placeholder = @"搜索备份名称 / 号码";
+    search.font = [UIFont systemFontOfSize:14];
+    search.backgroundColor = [UIColor colorWithWhite:0.93 alpha:1];
+    search.layer.cornerRadius = 10;
+    search.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 1)];
+    search.leftViewMode = UITextFieldViewModeAlways;
+    search.clearButtonMode = UITextFieldViewModeWhileEditing;
+    search.returnKeyType = UIReturnKeySearch;
+    search.delegate = self;
+    search.translatesAutoresizingMaskIntoConstraints = NO;
+    [search addTarget:self action:@selector(searchChanged:) forControlEvents:UIControlEventEditingChanged];
+    [panel addSubview:search];
+
+    self.statLabel = label(@"共 0 条备份", 13, cSub(), UIFontWeightRegular);
     [panel addSubview:self.statLabel];
 
     self.table = [[UITableView alloc] init];
@@ -346,19 +507,50 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     self.table.delegate = self;
     self.table.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.table.backgroundColor = UIColor.clearColor;
+    self.table.rowHeight = 74;
     [panel addSubview:self.table];
 
     [NSLayoutConstraint activateConstraints:@[
-        [self.statLabel.topAnchor constraintEqualToAnchor:panel.topAnchor constant:14],
+        [title.topAnchor constraintEqualToAnchor:panel.topAnchor constant:6],
+        [title.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:4],
+
+        [reload.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
+        [reload.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-4],
+        [self.sortBtn.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
+        [self.sortBtn.trailingAnchor constraintEqualToAnchor:reload.leadingAnchor constant:-14],
+
+        [search.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:12],
+        [search.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
+        [search.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
+        [search.heightAnchor constraintEqualToConstant:38],
+
+        [self.statLabel.topAnchor constraintEqualToAnchor:search.bottomAnchor constant:12],
         [self.statLabel.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:4],
-        [self.table.topAnchor constraintEqualToAnchor:self.statLabel.bottomAnchor constant:12],
+
+        [self.table.topAnchor constraintEqualToAnchor:self.statLabel.bottomAnchor constant:8],
         [self.table.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
         [self.table.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
         [self.table.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor],
-        [self.table.heightAnchor constraintEqualToConstant:420],
+        [self.table.heightAnchor constraintEqualToConstant:400],
     ]];
     return panel;
 }
+
+- (void)toggleSort {
+    self.sortLatest = !self.sortLatest;
+    [self.sortBtn setTitle:(self.sortLatest ? @"⇅ 最新在前" : @"⇅ 最旧在前") forState:UIControlStateNormal];
+    [self.table reloadData];
+}
+
+- (void)searchChanged:(UITextField *)f {
+    self.keyword = f.text ?: @"";
+    [self reloadTable];
+}
+
+- (void)reloadList {
+    [self refresh];
+}
+
 
 - (void)buildTabBar {
     UIView *bar = [[UIView alloc] init];
@@ -460,33 +652,126 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
                 cur ? @"y" : @"n", list ? @"y" : @"n", (unsigned long)pcount]);
         dispatch_async(dispatch_get_main_queue(), ^{
             self.account = cur[@"account"] ?: @{};
+            self.profile = cur[@"profile"] ?: @{};
+            self.sysInfo = cur[@"sys"] ?: @{};
             self.backups = list[@"profiles"] ?: @[];
             self.activeName = list[@"active"] ?: cur[@"active"] ?: @"";
-            self.homeTarget.text = @"目标应用 · 已就绪";
-            UIDevice *dev = [UIDevice currentDevice];
-            NSDictionary *prof = cur[@"profile"] ?: @{};
-            NSString *model = prof[@"productType"] ?: dev.model;
-            NSString *osVer = prof[@"productVersion"] ?: dev.systemVersion;
-            self.devModel.text = model ?: @"—";
-            self.devOs.text = [NSString stringWithFormat:@"iOS %@", osVer ?: @"—"];
-            [self.table reloadData];
-            if (self.backups.count == 0) {
-                UILabel *empty = [[UILabel alloc] initWithFrame:self.table.bounds];
-                empty.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-                empty.text = @"暂无备份记录\n点击「＋ 备份当前」留存当前环境";
-                empty.textColor = cSub();
-                empty.textAlignment = NSTextAlignmentCenter;
-                empty.numberOfLines = 2;
-                empty.font = [UIFont systemFontOfSize:14];
-                self.table.backgroundView = empty;
-            } else {
-                self.table.backgroundView = nil;
-            }
-            NSString *curName = self.activeName.length ? self.activeName : @"全新环境";
-            self.statLabel.text = [NSString stringWithFormat:@"共 %lu 条备份 · 当前：%@",
-                                   (unsigned long)self.backups.count, curName];
+            [self updateHome];
+            [self reloadTable];
         });
     });
+}
+
+// 备份列表：先按关键词过滤，再按时间排序（名称即时间戳，字典序可比）。
+- (NSArray<NSDictionary *> *)visibleBackups {
+    NSString *kw = [self.keyword stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *p in self.backups) {
+        if (kw.length) {
+            NSString *n = p[@"name"] ?: @"";
+            NSString *m = p[@"masked"] ?: p[@"phone"] ?: @"";
+            if ([n rangeOfString:kw].location == NSNotFound &&
+                [m rangeOfString:kw].location == NSNotFound) continue;
+        }
+        [out addObject:p];
+    }
+    [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        NSString *x = a[@"name"] ?: @"", *y = b[@"name"] ?: @"";
+        NSComparisonResult r = [x compare:y];
+        return self.sortLatest ? (r == NSOrderedDescending ? NSOrderedAscending :
+                                  (r == NSOrderedAscending ? NSOrderedDescending : NSOrderedSame)) : r;
+    }];
+    return out;
+}
+
+- (void)reloadTable {
+    NSArray *vis = [self visibleBackups];
+    [self.table reloadData];
+    if (vis.count == 0) {
+        UILabel *empty = [[UILabel alloc] initWithFrame:self.table.bounds];
+        empty.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        empty.text = self.backups.count ? @"没有匹配的备份" : @"暂无备份记录\n隐私清理或登录新号后会自动留底";
+        empty.textColor = cSub();
+        empty.textAlignment = NSTextAlignmentCenter;
+        empty.numberOfLines = 2;
+        empty.font = [UIFont systemFontOfSize:14];
+        self.table.backgroundView = empty;
+    } else {
+        self.table.backgroundView = nil;
+    }
+    NSString *curName = self.activeName.length ? self.activeName : @"全新环境";
+    self.statLabel.text = [NSString stringWithFormat:@"共 %lu 条备份 · 当前：%@",
+                           (unsigned long)vis.count, curName];
+}
+
+// 首页卡片填充：设备 / 外网 IP / 归属地 / 定位 / 存储 / 内存。
+- (void)updateHome {
+    NSDictionary *prof = self.profile ?: @{};
+    NSDictionary *sys = self.sysInfo ?: @{};
+    UIDevice *dev = [UIDevice currentDevice];
+
+    NSString *masked = self.account[@"masked"] ?: @"";
+    NSString *phone = self.account[@"account"] ?: @"";
+    NSString *envName = self.activeName.length ? self.activeName : @"全新环境";
+    if (phone.length) {
+        self.envLabel.text = [NSString stringWithFormat:@"%@ · %@", envName, masked.length ? masked : phone];
+    } else {
+        self.envLabel.text = [NSString stringWithFormat:@"%@ · 未登录", envName];
+    }
+
+    NSString *ip = sys[@"ip"] ?: @"";
+    NSString *isp = sys[@"isp"] ?: @"";
+    if (ip.length) {
+        self.ipLabel.text = isp.length ? [NSString stringWithFormat:@"IP %@ · %@", ip, isp]
+                                       : [NSString stringWithFormat:@"IP %@", ip];
+    } else {
+        self.ipLabel.text = @"IP 获取中…（联网后自动刷新）";
+    }
+
+    NSMutableArray *addr = [NSMutableArray array];
+    for (NSString *k in @[@"ipCountry", @"ipRegion", @"ipCity"]) {
+        NSString *v = sys[k];
+        if (v.length && ![addr containsObject:v]) [addr addObject:v];
+    }
+    self.addrLabel.text = addr.count ? [NSString stringWithFormat:@"归属地 %@", [addr componentsJoinedByString:@" "]]
+                                     : @"归属地 —";
+
+    NSString *loc = prof[@"locationName"] ?: @"";
+    NSNumber *lat = prof[@"latitude"], *lon = prof[@"longitude"];
+    if (loc.length) {
+        self.locLabel.text = [NSString stringWithFormat:@"定位 %@（%.2f, %.2f）· 已伪装",
+                              loc, [lat doubleValue], [lon doubleValue]];
+    } else {
+        self.locLabel.text = @"定位 未获取";
+    }
+
+    unsigned long long total = [sys[@"diskTotal"] unsignedLongLongValue];
+    unsigned long long freeB = [sys[@"diskFree"] unsignedLongLongValue];
+    if (total) {
+        unsigned long long used = total > freeB ? total - freeB : 0;
+        self.diskBar.progress = (float)((double)used / (double)total);
+        self.diskPctLabel.text = [NSString stringWithFormat:@"%.0f%%", (double)used * 100.0 / (double)total];
+        self.diskText.text = [NSString stringWithFormat:@"已用 %@ · 剩余 %@ · 共 %@",
+                              fmtSize(used), fmtSize(freeB), fmtSize(total)];
+    } else {
+        self.diskText.text = @"存储信息读取失败";
+    }
+
+    unsigned long long mt = [sys[@"memTotal"] unsignedLongLongValue];
+    unsigned long long mf = [sys[@"memFree"] unsignedLongLongValue];
+    if (mt) {
+        unsigned long long used = mt > mf ? mt - mf : 0;
+        self.memBar.progress = (float)((double)used / (double)mt);
+        self.memPctLabel.text = [NSString stringWithFormat:@"可用 %.2f / %.0f GB",
+                                 (double)mf / 1073741824.0, (double)mt / 1073741824.0];
+    } else {
+        self.memPctLabel.text = @"—";
+    }
+
+    NSString *model = prof[@"productType"] ?: dev.model;
+    NSString *osVer = prof[@"productVersion"] ?: dev.systemVersion;
+    self.devModel.text = [NSString stringWithFormat:@"%@ · iOS %@", model ?: @"—", osVer ?: @"—"];
+    self.homeTarget.text = @"中国移动 · cn.10086.app · 已就绪";
 }
 
 - (void)runCommand:(NSDictionary *)req {
@@ -527,25 +812,47 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 #pragma mark - Table
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return self.backups.count;
+    return (NSInteger)[self visibleBackups].count;
+}
+
+// 橙色小图标 + 名称 + 副标题（运营商/号码 + 时间），贴合参考产品的卡片行。
+- (UIImage *)badgeImageWithText:(NSString *)t {
+    CGSize s = CGSizeMake(40, 40);
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:s];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 40, 40) cornerRadius:10];
+        [cOrange() setFill];
+        [p fill];
+        NSDictionary *attr = @{NSFontAttributeName: [UIFont systemFontOfSize:15 weight:UIFontWeightBold],
+                               NSForegroundColorAttributeName: UIColor.whiteColor};
+        CGSize ts = [t sizeWithAttributes:attr];
+        [t drawAtPoint:CGPointMake((40 - ts.width) / 2, (40 - ts.height) / 2) withAttributes:attr];
+    }];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"cell"];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"cell"];
-    NSDictionary *p = self.backups[indexPath.row];
-    cell.backgroundColor = UIColor.clearColor;
+    NSArray *vis = [self visibleBackups];
+    if (indexPath.row >= (NSInteger)vis.count) return cell;
+    NSDictionary *p = vis[indexPath.row];
+    cell.backgroundColor = UIColor.whiteColor;
+    cell.contentView.backgroundColor = UIColor.whiteColor;
+    cell.imageView.image = [self badgeImageWithText:@"移"];
+    cell.imageView.layer.cornerRadius = 10;
+    cell.imageView.clipsToBounds = YES;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     NSString *name = p[@"name"] ?: @"";
-    NSString *sub = p[@"masked"] ?: p[@"phone"] ?: @"目标应用";
-    NSString *created = p[@"created"] ?: @"";
+    NSString *sub = p[@"masked"] ?: p[@"phone"] ?: @"中国移动";
     cell.textLabel.text = name;
-    cell.textLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    cell.textLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
     BOOL isActive = [name isEqualToString:self.activeName];
     cell.textLabel.textColor = isActive ? cBlue() : cText();
-    cell.detailTextLabel.text = created.length ? [NSString stringWithFormat:@"%@ · %@", sub, created] : sub;
+    cell.detailTextLabel.text = isActive ? [NSString stringWithFormat:@"%@ · 当前使用", sub] : sub;
     cell.detailTextLabel.textColor = cSub();
+    cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
     cell.accessoryType = isActive ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    cell.separatorInset = UIEdgeInsetsMake(0, 66, 0, 16);
     return cell;
 }
 
@@ -560,7 +867,9 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (self.busy) return;
-    NSDictionary *p = self.backups[indexPath.row];
+    NSArray *vis = [self visibleBackups];
+    if (indexPath.row >= (NSInteger)vis.count) return;
+    NSDictionary *p = vis[indexPath.row];
     NSString *name = p[@"name"] ?: @"";
     NSString *sub = p[@"masked"] ?: p[@"phone"] ?: @"";
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"还原备份"
@@ -575,7 +884,9 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
     if (editingStyle == UITableViewCellEditingStyleDelete) {
-        NSDictionary *p = self.backups[indexPath.row];
+        NSArray *vis = [self visibleBackups];
+        if (indexPath.row >= (NSInteger)vis.count) return;
+        NSDictionary *p = vis[indexPath.row];
         [self runCommand:@{@"cmd": @"delete", @"name": p[@"name"] ?: @""}];
     }
 }
