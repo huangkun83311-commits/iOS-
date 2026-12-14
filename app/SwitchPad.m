@@ -223,15 +223,20 @@ static NSString *prettyName(NSString *name) {
     NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
     NSString *flag = [doc stringByAppendingPathComponent:@"want_shot"];
     if (![[NSFileManager defaultManager] fileExistsAtPath:flag]) return;
-    if (![[NSFileManager defaultManager] removeItemAtPath:flag error:nil])
-        ss_log(@"debugShot 标记删不掉（权限）");
+    // 沙箱里删不掉这个标记文件，于是用「内容令牌」去重：SSH 每次都写一个新的数字。
+    NSString *token = [NSString stringWithContentsOfFile:flag encoding:NSUTF8StringEncoding error:nil] ?: @"";
+    static NSString *lastToken = nil;
+    if ([token isEqualToString:lastToken]) return;
+    lastToken = token;
     UIWindow *w = self.view.window;
     if (!w) return;
-    CGSize size = w.bounds.size;
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:size];
-    UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        [w drawViewHierarchyInRect:w.bounds afterScreenUpdates:YES];
-    }];
+    // 用 layer 的 renderInContext 而不是 drawViewHierarchyInRect：App 被压到后台时
+    // 前者仍能画出内容，后者只会得到一张纯白图。
+    CGSize size = self.view.bounds.size;
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0);
+    [self.view.layer renderInContext:UIGraphicsGetCurrentContext()];
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
     NSData *png = UIImagePNGRepresentation(img);
     // 容器 Documents 在 rootless 真机上偶发写不进去，直接落到爱思能看的公共目录
     NSString *out = @"/var/mobile/Media/AKUNBackup/shot.png";
