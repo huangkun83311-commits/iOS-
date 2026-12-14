@@ -24,6 +24,14 @@ static NSString * const kProfileDir = @"/var/mobile/Switcher/profiles";
 static NSString * const kStagingDir = @"/var/mobile/Switcher/.staging";
 static NSString * const kActiveDir  = @"/var/mobile/Switcher/active";
 static NSString * const kRelProfile = @"Documents/.session/profile.json";
+
+// 分阶段耗时埋点：定位到底是哪一步慢，而不是只看一个总时间。
+#define STAGE_TIMER_INIT() NSDate *__stageT = [NSDate date]
+#define STAGE(_label) do { \
+    NSDate *__now = [NSDate date]; \
+    helper_log([NSString stringWithFormat:@"  stage %@ %.2fs", _label, [__now timeIntervalSinceDate:__stageT]]); \
+    __stageT = __now; \
+} while (0)
 static NSString * const kRelKeychain = @"Documents/.session/keychain.json";
 static NSString * const kRelCmd     = @"Documents/.session/cmd.json";
 static NSString * const kRelCmdResult = @"Documents/.session/cmd.result.json";
@@ -751,9 +759,12 @@ static NSString *timestampName(void) {
 
 static NSDictionary *cmdBackup(NSString *name) {
     NSDate *t0 = [NSDate date];
+    STAGE_TIMER_INIT();
     NSString *dir = resolveDataDir();
+    STAGE(@"resolve container");
     if (!dir) return @{@"ok": @NO, @"msg": @"未找到目标容器"};
     NSDictionary *acc = readAccount(dir);
+    STAGE(@"read account");
     if (!name.length) name = timestampName();
     if (name.length > 40) return @{@"ok": @NO, @"msg": @"备份名过长"};
     NSCharacterSet *okSet = [NSCharacterSet characterSetWithCharactersInString:
@@ -764,6 +775,7 @@ static NSDictionary *cmdBackup(NSString *name) {
 
     // 先补齐/固定画像（已有值保留），随容器一起打包；钥匙串由注入层在进程内导出。
     NSDictionary *profile = ensureProfile(dir, acc[@"account"] ?: @"");
+    STAGE(@"ensure profile");
 
     // 助手只搬自己的东西：不拉起目标 App。若它恰好正在运行，顺手让它把 group 凭证导出到
     // .session/keychain.json；没在运行就跳过，不干扰用户。
@@ -772,6 +784,7 @@ static NSDictionary *cmdBackup(NSString *name) {
     } else if (!appRunning()) {
         helper_log(@"backup keychain export skipped (app not running)");
     }
+    STAGE(@"keychain export");
     NSString *staging = [kStagingDir stringByAppendingPathComponent:name];
     NSString *pdir = [kProfileDir stringByAppendingPathComponent:name];
     sh([NSString stringWithFormat:@"rm -rf '%@' && mkdir -p '%@'", staging, staging]);
@@ -785,10 +798,12 @@ static NSDictionary *cmdBackup(NSString *name) {
         sh([NSString stringWithFormat:@"rm -rf '%@'", staging]);
         return @{@"ok": @NO, @"msg": @"打包失败"};
     }
+    STAGE(@"tar container");
     if (sh([NSString stringWithFormat:@"tar -tf '%@' >/dev/null", tar]) != 0) {
         sh([NSString stringWithFormat:@"rm -rf '%@'", staging]);
         return @{@"ok": @NO, @"msg": @"归档校验失败"};
     }
+    STAGE(@"verify archive");
 
     // App Group 共享容器整目录打包（若存在）。
     NSArray *groupDirs = resolveGroupDirs();
@@ -803,6 +818,7 @@ static NSDictionary *cmdBackup(NSString *name) {
             return @{@"ok": @NO, @"msg": @"共享容器打包失败"};
         }
     }
+    STAGE(@"tar app groups");
 
     NSMutableDictionary *meta = [@{
         @"name": name,
@@ -825,6 +841,7 @@ static NSDictionary *cmdBackup(NSString *name) {
     sh([NSString stringWithFormat:@"rm -rf '%@'", kStagingDir]);
 
     NSMutableDictionary *reg = loadRegistry();
+    STAGE(@"commit staging");
     NSMutableArray *profs = [NSMutableArray array];
     for (NSDictionary *p in reg[@"profiles"]) {
         if (![p[@"name"] isEqualToString:name]) [profs addObject:p];
@@ -846,18 +863,23 @@ static NSDictionary *cmdRestore(NSString *name) {
         if ([p[@"name"] isEqualToString:name]) { prof = p; break; }
     }
     if (!prof) return @{@"ok": @NO, @"msg": @"备份不存在"};
+    STAGE_TIMER_INIT();
     NSString *dir = resolveDataDir();
+    STAGE(@"resolve container");
     if (!dir) return @{@"ok": @NO, @"msg": @"未找到目标容器"};
 
     // 只是让目标进程停下，避免它把内存数据回写覆盖刚解开的容器；全程不拉起、不跳转。
     killApp();
+    STAGE(@"kill app");
     wipeContainer(dir);
+    STAGE(@"wipe container");
 
     NSString *tar = [kProfileDir stringByAppendingPathComponent:
                     [name stringByAppendingPathComponent:@"container.tar"]];
     if (sh([NSString stringWithFormat:@"tar -xpf '%@' -C '%@'", tar, dir]) != 0) {
         return @{@"ok": @NO, @"msg": @"还原失败"};
     }
+    STAGE(@"untar container");
 
     // 还原 App Group 共享容器：清掉现存内容后解 groups.tar。
     NSString *gTar = [kProfileDir stringByAppendingPathComponent:
@@ -869,8 +891,10 @@ static NSDictionary *cmdRestore(NSString *name) {
             return @{@"ok": @NO, @"msg": @"共享容器还原失败"};
         }
     }
+    STAGE(@"app groups");
 
     sh([NSString stringWithFormat:@"chown -R %d:%d '%@'", kMobileUid, kMobileGid, dir]);
+    STAGE(@"chown");
     NSDictionary *profile = prof[@"profile"];
     if ([profile isKindOfClass:[NSDictionary class]]) writeProfileJSON(dir, profile);
 

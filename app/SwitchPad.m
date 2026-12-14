@@ -141,6 +141,29 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
            (unsigned long)countSub(self.view), masked,
            (unsigned long)self.backups.count]);
     [self autoOpenSettingsIfRequested];
+    [self autoRunIfRequested];
+}
+
+// 调试用：Documents/run_cmd.json 存在时，把里面的请求原样发给助手并把耗时写进日志。
+// 用 SSH 就能压测备份/还原，不用手点界面。
+- (void)autoRunIfRequested {
+    NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    NSString *path = [doc stringByAppendingPathComponent:@"run_cmd.json"];
+    NSData *d = [NSData dataWithContentsOfFile:path];
+    if (!d) return;
+    [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+    NSDictionary *req = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+    if (![req isKindOfClass:NSDictionary.class]) return;
+    ss_log([NSString stringWithFormat:@"autoRun start %@", req]);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDate *t0 = [NSDate date];
+        NSDictionary *resp = helperCall(req);
+        NSTimeInterval cost = [[NSDate date] timeIntervalSinceDate:t0];
+        ss_log([NSString stringWithFormat:@"autoRun done cmd=%@ cost=%.2fs resp=%@",
+                req[@"cmd"] ?: @"?", cost, resp ?: @{}]);
+        NSData *out = [NSJSONSerialization dataWithJSONObject:(resp ?: @{}) options:0 error:nil];
+        if (out) [out writeToFile:[doc stringByAppendingPathComponent:@"run_cmd.result"] atomically:YES];
+    });
 }
 
 // 调试用：Documents/open_settings 存在时，启动后自动进设置页（便于 SSH 远程验证界面）。
