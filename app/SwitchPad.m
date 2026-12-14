@@ -149,6 +149,8 @@ static NSString *prettyName(NSString *name) {
 
 @interface RootVC : UIViewController <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, UIDocumentPickerDelegate>
 @property (nonatomic, strong) UIScrollView *scroll;
+@property (nonatomic, strong) UIScrollView *homeScroll;   // 清理页独立滚动，内容多也不会压扁卡片
+@property (nonatomic, strong) UIScrollView *bkScroll;     // 备份页独立滚动
 @property (nonatomic, strong) UIView *homePanel;
 @property (nonatomic, strong) UIView *backupPanel;
 @property (nonatomic, strong) UITableView *table;
@@ -314,33 +316,29 @@ static NSString *prettyName(NSString *name) {
 }
 
 - (void)buildLayout {
-    self.scroll = [[UIScrollView alloc] init];
-    self.scroll.translatesAutoresizingMaskIntoConstraints = NO;
-    self.scroll.showsVerticalScrollIndicator = YES;
-    [self.view addSubview:self.scroll];
+    UILayoutGuide *g = self.view.safeAreaLayoutGuide;
+
+    // 两个页面各自一个滚动视图：内容高度跟着内容走，卡片不会被挤扁。
+    self.homeScroll = [self makeScroll];
+    [self.view addSubview:self.homeScroll];
+    self.bkScroll = [self makeScroll];
+    self.bkScroll.hidden = YES;
+    [self.view addSubview:self.bkScroll];
+    for (UIScrollView *sv in @[self.homeScroll, self.bkScroll]) {
+        [NSLayoutConstraint activateConstraints:@[
+            [sv.topAnchor constraintEqualToAnchor:g.topAnchor],
+            [sv.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-84],
+            [sv.leadingAnchor constraintEqualToAnchor:g.leadingAnchor],
+            [sv.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
+        ]];
+    }
+    self.scroll = self.homeScroll;
 
     self.homePanel = [self buildHome];
-    [self.scroll addSubview:self.homePanel];
+    [self pinPanel:self.homePanel into:self.homeScroll];
 
     self.backupPanel = [self buildBackup];
-    [self.scroll addSubview:self.backupPanel];
-
-    UILayoutGuide *g = self.view.safeAreaLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [self.scroll.topAnchor constraintEqualToAnchor:g.topAnchor],
-        [self.scroll.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-84],
-        [self.scroll.leadingAnchor constraintEqualToAnchor:g.leadingAnchor],
-        [self.scroll.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
-    ]];
-
-    NSArray *panels = @[self.homePanel, self.backupPanel];
-    for (UIView *p in panels) {
-        [p.leadingAnchor constraintEqualToAnchor:self.scroll.leadingAnchor constant:14].active = YES;
-        [p.trailingAnchor constraintEqualToAnchor:self.scroll.trailingAnchor constant:-14].active = YES;
-        [p.widthAnchor constraintEqualToAnchor:self.scroll.widthAnchor constant:-28].active = YES;
-        [p.topAnchor constraintEqualToAnchor:self.scroll.topAnchor constant:12].active = YES;
-        [p.bottomAnchor constraintEqualToAnchor:self.scroll.bottomAnchor constant:-12].active = YES;
-    }
+    [self pinPanel:self.backupPanel into:self.bkScroll];
 
     [self buildTabBar];
 
@@ -352,6 +350,26 @@ static NSString *prettyName(NSString *name) {
     [self.spinner.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor].active = YES;
 
     [self showPanel:0];
+}
+
+- (UIScrollView *)makeScroll {
+    UIScrollView *sv = [[UIScrollView alloc] init];
+    sv.translatesAutoresizingMaskIntoConstraints = NO;
+    sv.showsVerticalScrollIndicator = YES;
+    sv.alwaysBounceVertical = YES;
+    return sv;
+}
+
+// 面板高度由内容决定（不再钉死到底部），宽跟随滚动区，这样才能真正滚动。
+- (void)pinPanel:(UIView *)p into:(UIScrollView *)sv {
+    UILayoutGuide *cg = sv.contentLayoutGuide;
+    UILayoutGuide *fg = sv.frameLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [p.topAnchor constraintEqualToAnchor:cg.topAnchor constant:12],
+        [p.bottomAnchor constraintEqualToAnchor:cg.bottomAnchor constant:-16],
+        [p.leadingAnchor constraintEqualToAnchor:fg.leadingAnchor constant:14],
+        [p.trailingAnchor constraintEqualToAnchor:fg.trailingAnchor constant:-14],
+    ]];
 }
 
 - (UIView *)buildHome {
@@ -662,7 +680,11 @@ static NSString *prettyName(NSString *name) {
         NSString *dir = r[@"dir"] ?: @"/var/mobile/Media/AKUNBackup";
         TransferVC *t = [[TransferVC alloc] initWithMode:1 items:(files ?: @[]) dir:dir];
         t.onDone = ^{ [s refresh]; };
-        [s.navigationController pushViewController:t animated:YES];
+        // 根控制器不在 UINavigationController 里，push 会静默无效，必须模态包一层导航。
+        ss_log([NSString stringWithFormat:@"pickImport present files=%lu nav=%d",
+                (unsigned long)(files ?: @[]).count, s.navigationController != nil]);
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:t];
+        [s presentViewController:nav animated:YES completion:nil];
     }];
 }
 
@@ -779,7 +801,11 @@ static NSString *prettyName(NSString *name) {
     TransferVC *t = [[TransferVC alloc] initWithMode:0 items:items dir:@"/var/mobile/Media/AKUNBackup"];
     __weak typeof(self) wself = self;
     t.onDone = ^{ [wself refresh]; };
-    [self.navigationController pushViewController:t animated:YES];
+    // 同理：不能 push，模态包一层导航，二级页才有返回按钮。
+    ss_log([NSString stringWithFormat:@"exportPicked present items=%lu nav=%d",
+            (unsigned long)items.count, self.navigationController != nil]);
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:t];
+    [self presentViewController:nav animated:YES completion:nil];
 }
 
 - (NSArray<NSDictionary *> *)pickedList {
@@ -876,6 +902,8 @@ static NSString *prettyName(NSString *name) {
 - (void)showPanel:(NSInteger)idx {
     self.homePanel.hidden = (idx != 0);
     self.backupPanel.hidden = (idx != 1);
+    self.homeScroll.hidden = (idx != 0);
+    self.bkScroll.hidden = (idx != 1);
     ss_log([NSString stringWithFormat:@"showPanel %ld home=%d backup=%d table=%lu",
             (long)idx, self.homePanel.hidden, self.backupPanel.hidden,
             (unsigned long)self.table.numberOfSections]);
@@ -1261,6 +1289,10 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     UIButton *_confirm;
 }
 
+- (void)closeSelf {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
 - (instancetype)initWithMode:(NSInteger)mode items:(NSArray *)items dir:(NSString *)dir {
     self = [super initWithNibName:nil bundle:nil];
     if (self) {
@@ -1275,6 +1307,13 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     [super viewDidLoad];
     self.view.backgroundColor = cBg();
     self.title = (self.mode == 0 ? @"导出备份" : @"导入备份");
+    // 现在是模态弹出，必须有返回入口
+    self.navigationItem.leftBarButtonItem =
+        [[UIBarButtonItem alloc] initWithTitle:@"关闭"
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(closeSelf)];
+    self.navigationController.navigationBar.tintColor = cBlue();
 
     UILabel *tip = label((self.mode == 0 ? @"进来就是全勾，点一行可以取消；只导勾上的。"
                                          : @"把 zip 放进下面这个目录，点一个包，再确认导入。"),
