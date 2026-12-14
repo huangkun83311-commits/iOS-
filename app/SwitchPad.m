@@ -162,6 +162,12 @@ static NSString *fmtSize(unsigned long long b) {
 @property (nonatomic, strong) NSDictionary *targetInfo;
 @property (nonatomic, strong) NSDictionary *profile;
 @property (nonatomic, strong) UIButton *tabHome, *tabBackup;
+// 目标应用图标 + 备份多选导出
+@property (nonatomic, strong) UIImageView *targetIconView;
+@property (nonatomic, strong) UIImage *targetIcon;
+@property (nonatomic, copy) NSString *targetIconBundle;
+@property (nonatomic, strong) NSMutableSet<NSString *> *picked;
+@property (nonatomic, strong) UIButton *allBtn;
 @end
 
 @implementation RootVC
@@ -169,6 +175,7 @@ static NSString *fmtSize(unsigned long long b) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = cBg();
+    self.picked = [NSMutableSet set];
     [self buildLayout];
     [self refresh];
     // 常驻轮询调试请求通道：不用重启壳，SSH 写个文件就能触发命令并拿到耗时。
@@ -406,23 +413,42 @@ static NSString *fmtSize(unsigned long long b) {
     dev.userInteractionEnabled = YES;
     [dev addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openParams)]];
 
-    // ⑤ 目标应用卡
+    // ⑤ 目标应用（一行，跟参考产品一样紧凑）
     UIView *target = cardView();
-    UILabel *tTitle = label(@"目标应用", 16, cText(), UIFontWeightSemibold);
-    self.homeTarget = label(@"中国移动 · cn.10086.app", 13, cSub(), UIFontWeightRegular);
+    target.layer.cornerRadius = 14;
+    self.targetIconView = [[UIImageView alloc] init];
+    self.targetIconView.backgroundColor = [UIColor colorWithWhite:0.93 alpha:1];
+    self.targetIconView.layer.cornerRadius = 8;
+    self.targetIconView.clipsToBounds = YES;
+    self.targetIconView.translatesAutoresizingMaskIntoConstraints = NO;
+    [target addSubview:self.targetIconView];
+
+    UILabel *tTitle = label(@"目标应用", 11, cSub(), UIFontWeightRegular);
+    self.homeTarget = label(@"中国移动 · cn.10086.app", 13, cText(), UIFontWeightMedium);
+    UILabel *chev = label(@"›", 20, cSub(), UIFontWeightRegular);
     [target addSubview:tTitle];
     [target addSubview:self.homeTarget];
+    [target addSubview:chev];
     [NSLayoutConstraint activateConstraints:@[
-        [tTitle.topAnchor constraintEqualToAnchor:target.topAnchor constant:16],
-        [tTitle.leadingAnchor constraintEqualToAnchor:target.leadingAnchor constant:14],
-        [self.homeTarget.topAnchor constraintEqualToAnchor:tTitle.bottomAnchor constant:4],
-        [self.homeTarget.leadingAnchor constraintEqualToAnchor:target.leadingAnchor constant:14],
-        [self.homeTarget.trailingAnchor constraintEqualToAnchor:target.trailingAnchor constant:-14],
-        [self.homeTarget.bottomAnchor constraintEqualToAnchor:target.bottomAnchor constant:-16],
+        [self.targetIconView.leadingAnchor constraintEqualToAnchor:target.leadingAnchor constant:12],
+        [self.targetIconView.centerYAnchor constraintEqualToAnchor:target.centerYAnchor],
+        [self.targetIconView.widthAnchor constraintEqualToConstant:30],
+        [self.targetIconView.heightAnchor constraintEqualToConstant:30],
+
+        [tTitle.topAnchor constraintEqualToAnchor:target.topAnchor constant:10],
+        [tTitle.leadingAnchor constraintEqualToAnchor:self.targetIconView.trailingAnchor constant:10],
+        [self.homeTarget.topAnchor constraintEqualToAnchor:tTitle.bottomAnchor constant:1],
+        [self.homeTarget.leadingAnchor constraintEqualToAnchor:tTitle.leadingAnchor],
+        [self.homeTarget.trailingAnchor constraintLessThanOrEqualToAnchor:chev.leadingAnchor constant:-6],
+        [self.homeTarget.bottomAnchor constraintEqualToAnchor:target.bottomAnchor constant:-10],
+
+        [chev.trailingAnchor constraintEqualToAnchor:target.trailingAnchor constant:-12],
+        [chev.centerYAnchor constraintEqualToAnchor:target.centerYAnchor],
     ]];
     [stack addArrangedSubview:target];
     target.userInteractionEnabled = YES;
     [target addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openApps)]];
+    self.targetIconView.userInteractionEnabled = NO;
 
     // ⑥ 操作按钮
     UIView *btnRow = [[UIView alloc] init];
@@ -502,28 +528,28 @@ static NSString *fmtSize(unsigned long long b) {
     self.statLabel = label(@"共 0 条备份", 13, cSub(), UIFontWeightRegular);
     [panel addSubview:self.statLabel];
 
-    // 上一个 / 下一个 / 编辑（参考产品的工具条第二排）
+    // 全选 / 导出 / 上一个 / 下一个 / 导入（导出一个包换手机用）
     UIView *tools = [[UIView alloc] init];
     tools.translatesAutoresizingMaskIntoConstraints = NO;
     [panel addSubview:tools];
-    NSArray *toolNames = @[@"▲ 上一个", @"▼ 下一个", @"编辑", @"导入包"];
+    NSArray *toolNames = @[@"全选", @"导出", @"▲ 上一个", @"▼ 下一个", @"导入"];
     NSMutableArray *toolBtns = [NSMutableArray array];
     for (NSUInteger i = 0; i < toolNames.count; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
         [b setTitle:toolNames[i] forState:UIControlStateNormal];
         [b setTitleColor:cBlue() forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+        b.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
         b.tag = (NSInteger)i;
         [b addTarget:self action:@selector(toolTap:) forControlEvents:UIControlEventTouchUpInside];
         b.translatesAutoresizingMaskIntoConstraints = NO;
         [tools addSubview:b];
         [toolBtns addObject:b];
     }
-    self.editBtn = toolBtns.lastObject;
+    self.allBtn = toolBtns.firstObject;
     [toolBtns enumerateObjectsUsingBlock:^(UIButton *b, NSUInteger i, BOOL *stop) {
         [b.topAnchor constraintEqualToAnchor:tools.topAnchor].active = YES;
         [b.bottomAnchor constraintEqualToAnchor:tools.bottomAnchor].active = YES;
-        [b.widthAnchor constraintEqualToAnchor:tools.widthAnchor multiplier:1.0 / 4.0].active = YES;
+        [b.widthAnchor constraintEqualToAnchor:tools.widthAnchor multiplier:1.0 / toolNames.count].active = YES;
         if (i == 0) [b.leadingAnchor constraintEqualToAnchor:tools.leadingAnchor].active = YES;
         else [b.leadingAnchor constraintEqualToAnchor:((UIButton *)toolBtns[i - 1]).trailingAnchor].active = YES;
     }];
@@ -589,23 +615,61 @@ static NSString *fmtSize(unsigned long long b) {
 
 - (void)toolTap:(UIButton *)b {
     NSArray *vis = [self visibleBackups];
-    if (b.tag == 3) { [self pickImport]; return; }
-    if (b.tag == 2) {                      // 编辑：进/出多选删除态
-        BOOL on = !self.table.editing;
-        [self.table setEditing:on animated:YES];
-        [b setTitle:(on ? @"完成" : @"编辑") forState:UIControlStateNormal];
-        return;
+    if (b.tag == 4) { [self pickImport]; return; }          // 导入
+    if (b.tag == 0) { [self toggleSelectAll]; return; }     // 全选 / 取消
+    if (b.tag == 1) { [self exportPicked]; return; }        // 导出成一个包
+    // 上一个 / 下一个：真正切到相邻那条备份，不是只弹提示
+    if (!vis.count) { [self toast:@"还没有备份记录"]; return; }
+    if (self.picked.count) { [self toast:@"先点「取消」退出多选"]; return; }
+    NSInteger idx = -1;
+    for (NSUInteger i = 0; i < vis.count; i++) {
+        if ([vis[i][@"name"] isEqualToString:self.activeName]) { idx = (NSInteger)i; break; }
     }
-    if (!vis.count) return;
-    NSInteger next = b.tag == 0 ? self.cursor - 1 : self.cursor + 1;
-    if (next < 0) next = 0;
-    if (next > (NSInteger)vis.count - 1) next = (NSInteger)vis.count - 1;
+    NSInteger next = b.tag == 2 ? idx - 1 : idx + 1;
+    if (next < 0 || next >= (NSInteger)vis.count) { [self toast:@"已经到头了"]; return; }
     self.cursor = next;
-    NSIndexPath *ip = [NSIndexPath indexPathForRow:next inSection:0];
-    [self.table selectRowAtIndexPath:ip animated:YES scrollPosition:UITableViewScrollPositionMiddle];
-    NSDictionary *p = vis[next];
-    [self toast:[NSString stringWithFormat:@"%@\n%@", p[@"name"] ?: @"",
-                 p[@"masked"] ?: p[@"phone"] ?: @"未登录"]];
+    [self.table selectRowAtIndexPath:[NSIndexPath indexPathForRow:next inSection:0]
+                            animated:YES scrollPosition:UITableViewScrollPositionMiddle];
+    [self runCommand:@{@"cmd": @"restore", @"name": vis[next][@"name"] ?: @""}];
+}
+
+- (NSArray<NSDictionary *> *)pickedList {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *p in [self visibleBackups]) {
+        NSString *n = p[@"name"] ?: @"";
+        if (n.length && [self.picked containsObject:n]) [out addObject:p];
+    }
+    return out;
+}
+
+// 全选：进入多选并把当前列表全勾上；再点一次清空退出。
+- (void)toggleSelectAll {
+    if (!self.picked) self.picked = [NSMutableSet set];
+    NSArray *vis = [self visibleBackups];
+    if (!vis.count) { [self toast:@"没有可选的备份"]; return; }
+    BOOL all = (self.picked.count >= vis.count);
+    [self.picked removeAllObjects];
+    if (!all) for (NSDictionary *p in vis) if (p[@"name"]) [self.picked addObject:p[@"name"]];
+    [self.allBtn setTitle:(all ? @"全选" : @"取消") forState:UIControlStateNormal];
+    [self.table reloadData];
+    self.statLabel.text = all ? [NSString stringWithFormat:@"共 %lu 条备份", (unsigned long)vis.count]
+                              : [NSString stringWithFormat:@"已选 %lu / 共 %lu 条",
+                                 (unsigned long)self.picked.count, (unsigned long)vis.count];
+}
+
+// 勾了就只导勾的；一个都没勾就把当前列表全部打成一个包。
+- (void)exportPicked {
+    NSArray *vis = [self visibleBackups];
+    if (!vis.count) { [self toast:@"没有可导出的备份"]; return; }
+    NSMutableArray *names = [NSMutableArray array];
+    if (self.picked.count) {
+        for (NSDictionary *p in [self pickedList]) if (p[@"name"]) [names addObject:p[@"name"]];
+    } else {
+        for (NSDictionary *p in vis) if (p[@"name"]) [names addObject:p[@"name"]];
+    }
+    if (!names.count) { [self toast:@"没有可导出的备份"]; return; }
+    NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    [self runCommand:@{@"cmd": @"export", @"names": names, @"dest": doc} share:YES];
 }
 
 - (void)toggleSort {
@@ -788,8 +852,13 @@ static NSString *fmtSize(unsigned long long b) {
         self.table.backgroundView = nil;
     }
     NSString *curName = self.activeName.length ? self.activeName : @"全新环境";
-    self.statLabel.text = [NSString stringWithFormat:@"共 %lu 条备份 · 当前：%@",
-                           (unsigned long)vis.count, curName];
+    if (self.picked.count) {
+        self.statLabel.text = [NSString stringWithFormat:@"已选 %lu / 共 %lu 条 · 导出会打成一个包",
+                               (unsigned long)self.picked.count, (unsigned long)vis.count];
+    } else {
+        self.statLabel.text = [NSString stringWithFormat:@"共 %lu 条备份 · 当前：%@",
+                               (unsigned long)vis.count, curName];
+    }
 }
 
 // 首页卡片填充：设备 / 外网 IP / 归属地 / 定位 / 存储 / 内存。
@@ -861,19 +930,47 @@ static NSString *fmtSize(unsigned long long b) {
     self.devModel.text = [NSString stringWithFormat:@"%@ · iOS %@", model ?: @"—", osVer ?: @"—"];
     NSString *tName = self.targetInfo[@"name"] ?: @"中国移动";
     NSString *tBundle = self.targetInfo[@"bundle"] ?: @"cn.10086.app";
-    self.homeTarget.text = [NSString stringWithFormat:@"%@ · %@ · 点击切换", tName, tBundle];
+    self.homeTarget.text = [NSString stringWithFormat:@"%@ · %@", tName, tBundle];
+    if (![self.targetIconBundle isEqualToString:tBundle]) {
+        self.targetIconBundle = tBundle;
+        NSString *b64 = self.targetInfo[@"icon"];
+        NSData *d = b64.length ? [[NSData alloc] initWithBase64EncodedString:b64
+                                                                    options:NSDataBase64DecodingIgnoreUnknownCharacters] : nil;
+        self.targetIcon = d.length ? [UIImage imageWithData:d] : nil;
+        [self.table reloadData];   // 图标换了，列表行跟着换
+    }
+    self.targetIconView.image = self.targetIcon;
 }
 
 - (void)runCommand:(NSDictionary *)req {
+    [self runCommand:req share:NO];
+}
+
+// share=YES：导出成功就把压缩包直接丢进系统分享面板（存到「文件」/隔空投送到另一台手机）。
+- (void)runCommand:(NSDictionary *)req share:(BOOL)share {
     ss_log([NSString stringWithFormat:@"runCommand %@", req[@"cmd"]]);
     [self setBusy:YES];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDate *t0 = [NSDate date];
         NSDictionary *resp = helperCall(req);
+        ss_log([NSString stringWithFormat:@"runCommand done %@ cost=%.2fs ok=%@",
+                req[@"cmd"] ?: @"?", -[t0 timeIntervalSinceNow], resp[@"ok"] ?: @"?"]);
         dispatch_async(dispatch_get_main_queue(), ^{
             [self setBusy:NO];
             NSString *msg = resp[@"msg"] ?: (resp[@"ok"] ? @"完成" : @"操作失败");
-            [self toast:msg];
             [self refresh];
+            NSString *path = [resp[@"path"] isKindOfClass:NSString.class] ? resp[@"path"] : @"";
+            if (share && [resp[@"ok"] boolValue] && path.length) {
+                NSURL *u = [NSURL fileURLWithPath:path];
+                UIActivityViewController *av =
+                    [[UIActivityViewController alloc] initWithActivityItems:@[u] applicationActivities:nil];
+                av.popoverPresentationController.sourceView = self.view;
+                av.popoverPresentationController.sourceRect =
+                    CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height - 90, 1, 1);
+                [self presentViewController:av animated:YES completion:nil];
+                return;
+            }
+            [self toast:msg];
         });
     });
 }
@@ -928,20 +1025,28 @@ static NSString *fmtSize(unsigned long long b) {
     NSDictionary *p = vis[indexPath.row];
     cell.backgroundColor = UIColor.whiteColor;
     cell.contentView.backgroundColor = UIColor.whiteColor;
-    cell.imageView.image = [self badgeImageWithText:@"移"];
+    // 有目标应用真实图标就用它，没有才退回橙色字牌
+    NSString *tName = self.targetInfo[@"name"] ?: @"中国移动";
+    cell.imageView.image = self.targetIcon ?: [self badgeImageWithText:[tName substringToIndex:1]];
     cell.imageView.layer.cornerRadius = 10;
     cell.imageView.clipsToBounds = YES;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     NSString *name = p[@"name"] ?: @"";
-    NSString *sub = p[@"masked"] ?: p[@"phone"] ?: @"中国移动";
+    NSString *sub = p[@"masked"] ?: p[@"phone"] ?: tName;
     cell.textLabel.text = name;
     cell.textLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
     BOOL isActive = [name isEqualToString:self.activeName];
-    cell.textLabel.textColor = isActive ? cBlue() : cText();
+    BOOL picked = [self.picked containsObject:name];
+    cell.textLabel.textColor = (isActive || picked) ? cBlue() : cText();
     cell.detailTextLabel.text = isActive ? [NSString stringWithFormat:@"%@ · 当前使用", sub] : sub;
     cell.detailTextLabel.textColor = cSub();
     cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
-    cell.accessoryType = isActive ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    if (self.picked.count) {                       // 多选态：显示勾选
+        cell.accessoryType = picked ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    } else {
+        cell.accessoryType = isActive ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    }
+    cell.tintColor = cBlue();
     cell.separatorInset = UIEdgeInsetsMake(0, 66, 0, 16);
     return cell;
 }
@@ -984,6 +1089,18 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.row >= (NSInteger)vis.count) return;
     NSDictionary *p = vis[indexPath.row];
     NSString *name = p[@"name"] ?: @"";
+    // 多选态：点一下勾选/取消，不发命令
+    if (self.picked.count) {
+        if ([self.picked containsObject:name]) [self.picked removeObject:name];
+        else [self.picked addObject:name];
+        if (!self.picked.count) [self.allBtn setTitle:@"全选" forState:UIControlStateNormal];
+        [tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
+        self.statLabel.text = self.picked.count
+            ? [NSString stringWithFormat:@"已选 %lu / 共 %lu 条", (unsigned long)self.picked.count,
+               (unsigned long)vis.count]
+            : [NSString stringWithFormat:@"共 %lu 条备份", (unsigned long)vis.count];
+        return;
+    }
     NSString *sub = p[@"masked"] ?: p[@"phone"] ?: @"";
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"还原备份"
                                                              message:[NSString stringWithFormat:@"切换到 %@（%@）？", name, sub]
