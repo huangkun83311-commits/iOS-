@@ -668,6 +668,7 @@ static NSDictionary *cmdReset(void) {
 static NSDictionary *handleCommand(NSDictionary *req) {
     NSString *cmd = req[@"cmd"] ?: @"";
     NSString *name = req[@"name"] ?: @"";
+    helper_log([NSString stringWithFormat:@"recv cmd=%@ name=%@", cmd, name]);
     if ([cmd isEqualToString:@"current"]) {
         NSString *dir = resolveDataDir();
         NSDictionary *acc = readAccount(dir);
@@ -679,6 +680,8 @@ static NSDictionary *handleCommand(NSDictionary *req) {
         return [resp copy];
     } else if ([cmd isEqualToString:@"list"]) {
         NSMutableDictionary *reg = loadRegistry();
+        helper_log([NSString stringWithFormat:@"list profiles=%lu active=%@",
+                    (unsigned long)[reg[@"profiles"] count], reg[@"active"] ?: @""]);
         return @{@"ok": @YES, @"profiles": reg[@"profiles"], @"active": reg[@"active"] ?: @""};
     } else if ([cmd isEqualToString:@"backup"]) {
         return cmdBackup(name);
@@ -710,6 +713,11 @@ static NSString *readLine(int c) {
 
 static void writeResp(int c, NSDictionary *resp) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:resp options:0 error:nil];
+    if (!data) {
+        const char *fb = "{\"ok\":false,\"msg\":\"resp encode nil\"}";
+        send(c, fb, strlen(fb), 0);
+        return;
+    }
     NSMutableData *out = [NSMutableData dataWithData:data];
     char nl = '\n';
     [out appendBytes:&nl length:1];

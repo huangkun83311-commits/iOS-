@@ -394,6 +394,9 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSDictionary *cur = helperCall(@{@"cmd": @"current"});
         NSDictionary *list = helperCall(@{@"cmd": @"list"});
+        NSUInteger pcount = [list[@"profiles"] count];
+        ss_log([NSString stringWithFormat:@"refresh cur=%@ list=%@ profiles=%lu",
+                cur ? @"y" : @"n", list ? @"y" : @"n", (unsigned long)pcount]);
         dispatch_async(dispatch_get_main_queue(), ^{
             self.account = cur[@"account"] ?: @{};
             self.backups = list[@"profiles"] ?: @[];
