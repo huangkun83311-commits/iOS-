@@ -362,6 +362,7 @@ static NSString *prettyName(NSString *name) {
 
 // 面板高度由内容决定（不再钉死到底部），宽跟随滚动区，这样才能真正滚动。
 - (void)pinPanel:(UIView *)p into:(UIScrollView *)sv {
+    [sv addSubview:p];          // 必须先加进滚动视图，否则约束没有共同父视图会直接抛异常
     UILayoutGuide *cg = sv.contentLayoutGuide;
     UILayoutGuide *fg = sv.frameLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
