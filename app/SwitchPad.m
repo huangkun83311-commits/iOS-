@@ -17,6 +17,7 @@ static NSUInteger countSub(UIView *v);
 
 @class SettingsVC;
 @class AppsVC;
+@class ParamsVC;
 
 @interface SettingsVC : UITableViewController
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *groups;
@@ -115,7 +116,7 @@ static NSString *fmtSize(unsigned long long b) {
     return [NSString stringWithFormat:@"%.0f MB", b / 1000000.0];
 }
 
-@interface RootVC : UIViewController <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate>
+@interface RootVC : UIViewController <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, UIDocumentPickerDelegate>
 @property (nonatomic, strong) UIScrollView *scroll;
 @property (nonatomic, strong) UIView *homePanel;
 @property (nonatomic, strong) UIView *backupPanel;
@@ -141,6 +142,8 @@ static NSString *fmtSize(unsigned long long b) {
 @property (nonatomic, strong) UIProgressView *memBar;
 // 备份列表工具条
 @property (nonatomic, strong) UIButton *sortBtn;
+@property (nonatomic, strong) UIButton *editBtn;
+@property (nonatomic, assign) NSInteger cursor;
 @property (nonatomic, assign) BOOL sortLatest;
 @property (nonatomic, copy) NSString *keyword;
 @property (nonatomic, strong) NSDictionary *sysInfo;
@@ -388,6 +391,8 @@ static NSString *fmtSize(unsigned long long b) {
         [devTitle.bottomAnchor constraintEqualToAnchor:dev.bottomAnchor constant:-16],
     ]];
     [stack addArrangedSubview:dev];
+    dev.userInteractionEnabled = YES;
+    [dev addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openParams)]];
 
     // ⑤ 目标应用卡
     UIView *target = cardView();
@@ -485,6 +490,32 @@ static NSString *fmtSize(unsigned long long b) {
     self.statLabel = label(@"共 0 条备份", 13, cSub(), UIFontWeightRegular);
     [panel addSubview:self.statLabel];
 
+    // 上一个 / 下一个 / 编辑（参考产品的工具条第二排）
+    UIView *tools = [[UIView alloc] init];
+    tools.translatesAutoresizingMaskIntoConstraints = NO;
+    [panel addSubview:tools];
+    NSArray *toolNames = @[@"▲ 上一个", @"▼ 下一个", @"编辑", @"导入包"];
+    NSMutableArray *toolBtns = [NSMutableArray array];
+    for (NSUInteger i = 0; i < toolNames.count; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        [b setTitle:toolNames[i] forState:UIControlStateNormal];
+        [b setTitleColor:cBlue() forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+        b.tag = (NSInteger)i;
+        [b addTarget:self action:@selector(toolTap:) forControlEvents:UIControlEventTouchUpInside];
+        b.translatesAutoresizingMaskIntoConstraints = NO;
+        [tools addSubview:b];
+        [toolBtns addObject:b];
+    }
+    self.editBtn = toolBtns.lastObject;
+    [toolBtns enumerateObjectsUsingBlock:^(UIButton *b, NSUInteger i, BOOL *stop) {
+        [b.topAnchor constraintEqualToAnchor:tools.topAnchor].active = YES;
+        [b.bottomAnchor constraintEqualToAnchor:tools.bottomAnchor].active = YES;
+        [b.widthAnchor constraintEqualToAnchor:tools.widthAnchor multiplier:1.0 / 4.0].active = YES;
+        if (i == 0) [b.leadingAnchor constraintEqualToAnchor:tools.leadingAnchor].active = YES;
+        else [b.leadingAnchor constraintEqualToAnchor:((UIButton *)toolBtns[i - 1]).trailingAnchor].active = YES;
+    }];
+
     self.table = [[UITableView alloc] init];
     self.table.translatesAutoresizingMaskIntoConstraints = NO;
     self.table.dataSource = self;
@@ -508,7 +539,12 @@ static NSString *fmtSize(unsigned long long b) {
         [search.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
         [search.heightAnchor constraintEqualToConstant:38],
 
-        [self.statLabel.topAnchor constraintEqualToAnchor:search.bottomAnchor constant:12],
+        [tools.topAnchor constraintEqualToAnchor:search.bottomAnchor constant:8],
+        [tools.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
+        [tools.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
+        [tools.heightAnchor constraintEqualToConstant:30],
+
+        [self.statLabel.topAnchor constraintEqualToAnchor:tools.bottomAnchor constant:8],
         [self.statLabel.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:4],
 
         [self.table.topAnchor constraintEqualToAnchor:self.statLabel.bottomAnchor constant:8],
@@ -518,6 +554,47 @@ static NSString *fmtSize(unsigned long long b) {
         [self.table.heightAnchor constraintEqualToConstant:400],
     ]];
     return panel;
+}
+
+- (void)pickImport {
+    UIDocumentPickerViewController *p =
+        [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"public.data", @"public.archive"]
+                                                              inMode:UIDocumentPickerModeImport];
+    p.delegate = self;
+    p.allowsMultipleSelection = NO;
+    [self presentViewController:p animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)c didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *u = urls.firstObject;
+    if (!u) return;
+    NSData *d = [NSData dataWithContentsOfURL:u];
+    if (!d.length) { [self toast:@"读不到这个文件"]; return; }
+    NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    NSString *dst = [doc stringByAppendingPathComponent:@"import.tar.gz"];
+    if (![d writeToFile:dst atomically:YES]) { [self toast:@"写入失败"]; return; }
+    [self runCommand:@{@"cmd": @"import", @"file": dst}];
+}
+
+- (void)toolTap:(UIButton *)b {
+    NSArray *vis = [self visibleBackups];
+    if (b.tag == 3) { [self pickImport]; return; }
+    if (b.tag == 2) {                      // 编辑：进/出多选删除态
+        BOOL on = !self.table.editing;
+        [self.table setEditing:on animated:YES];
+        [b setTitle:(on ? @"完成" : @"编辑") forState:UIControlStateNormal];
+        return;
+    }
+    if (!vis.count) return;
+    NSInteger next = b.tag == 0 ? self.cursor - 1 : self.cursor + 1;
+    if (next < 0) next = 0;
+    if (next > (NSInteger)vis.count - 1) next = (NSInteger)vis.count - 1;
+    self.cursor = next;
+    NSIndexPath *ip = [NSIndexPath indexPathForRow:next inSection:0];
+    [self.table selectRowAtIndexPath:ip animated:YES scrollPosition:UITableViewScrollPositionMiddle];
+    NSDictionary *p = vis[next];
+    [self toast:[NSString stringWithFormat:@"%@\n%@", p[@"name"] ?: @"",
+                 p[@"masked"] ?: p[@"phone"] ?: @"未登录"]];
 }
 
 - (void)toggleSort {
@@ -600,6 +677,13 @@ static NSString *fmtSize(unsigned long long b) {
             [self presentViewController:nav animated:YES completion:nil];
         });
     });
+}
+
+- (void)openParams {
+    if (!self.profile.count && !self.sysInfo.count) { [self toast:@"参数还没取到，稍后再试"]; return; }
+    ParamsVC *vc = [[ParamsVC alloc] initWithProfile:self.profile ?: @{} sys:self.sysInfo ?: @{}];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    [self presentViewController:nav animated:YES completion:nil];
 }
 
 - (void)openApps {
@@ -853,6 +937,26 @@ static NSString *fmtSize(unsigned long long b) {
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     return 72;
+}
+
+- (NSArray<UITableViewRowAction *> *)tableView:(UITableView *)tableView
+                  editActionsForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSArray *vis = [self visibleBackups];
+    if (indexPath.row >= (NSInteger)vis.count) return nil;
+    NSDictionary *p = vis[indexPath.row];
+    NSString *name = p[@"name"] ?: @"";
+    UITableViewRowAction *del = [UITableViewRowAction rowActionWithStyle:UITableViewRowActionStyleDestructive
+                                                                  title:@"删除"
+                                                                handler:^(UITableViewRowAction *a, NSIndexPath *ip) {
+        [self runCommand:@{@"cmd": @"delete", @"name": name}];
+    }];
+    UITableViewRowAction *exp = [UITableViewRowAction rowActionWithStyle:UITableViewRowActionStyleNormal
+                                                                  title:@"导出包"
+                                                                handler:^(UITableViewRowAction *a, NSIndexPath *ip) {
+        [self runCommand:@{@"cmd": @"export", @"name": name}];
+    }];
+    exp.backgroundColor = cBlue();
+    return @[del, exp];
 }
 
 - (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -1237,6 +1341,168 @@ static NSString *fmtSize(unsigned long long b) {
             if (self.onSelect) self.onSelect(a);
         });
     });
+}
+
+@end
+#pragma mark - 设备参数页（对照 Make 的字段表，一条条显示）
+
+@interface ParamsVC : UITableViewController
+@property (nonatomic, strong) NSArray<NSArray *> *sections;   // @[ @{@"title":.., @"rows":@[@[k,v],..]} ]
+- (instancetype)initWithProfile:(NSDictionary *)prof sys:(NSDictionary *)sys;
+@end
+
+@implementation ParamsVC
+
+static NSString *pvStr(id v) {
+    if (!v) return @"—";
+    if ([v isKindOfClass:NSNumber.class]) {
+        double d = [v doubleValue];
+        if (d == (double)(long long)d) return [NSString stringWithFormat:@"%lld", (long long)d];
+        return [NSString stringWithFormat:@"%.6f", d];
+    }
+    NSString *s = [v description];
+    return s.length ? s : @"—";
+}
+
+static NSString *pvGB(unsigned long long b) {
+    if (!b) return @"—";
+    return [NSString stringWithFormat:@"%.2f GB", b / 1073741824.0];
+}
+
+- (instancetype)initWithProfile:(NSDictionary *)prof sys:(NSDictionary *)sys {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    if (self) {
+        NSMutableArray *secs = [NSMutableArray array];
+        void (^add)(NSString *, NSArray *) = ^(NSString *t, NSArray *rows) {
+            if (rows.count) [secs addObject:@{@"title": t, @"rows": rows}];
+        };
+
+        add(@"设备", @[
+            @[@"机型", pvStr(prof[@"model"])],
+            @[@"产品类型", pvStr(prof[@"productType"])],
+            @[@"硬件型号", pvStr(prof[@"productType"])],
+            @[@"主板型号", pvStr(prof[@"deviceBoard"])],
+            @[@"设备名称", pvStr(prof[@"deviceName"])],
+            @[@"设备颜色", pvStr(prof[@"deviceColor"])],
+            @[@"设备序列号", pvStr(prof[@"deviceSerial"])],
+            @[@"设备标识", pvStr(prof[@"udid"])],
+            @[@"认证方式", pvStr(prof[@"certMethod"])],
+            @[@"屏幕分辨率", pvStr(prof[@"screen"])],
+            @[@"屏幕 PPI", pvStr(prof[@"screenPPI"])],
+            @[@"屏幕尺寸", [NSString stringWithFormat:@"%@ 英寸", pvStr(prof[@"screenSize"])]],
+            @[@"后置摄像头", pvStr(prof[@"cameraRear"])],
+            @[@"前置摄像头", pvStr(prof[@"cameraFront"])],
+            @[@"视频拍摄", pvStr(prof[@"videoRecording"])],
+        ]);
+
+        add(@"系统", @[
+            @[@"系统版本", pvStr(prof[@"productVersion"])],
+            @[@"系统构建号", pvStr(prof[@"buildNumber"])],
+            @[@"时区", pvStr(prof[@"timezone"])],
+            @[@"语言", pvStr(prof[@"language"])],
+            @[@"地区标识", pvStr(prof[@"localeIdentifier"])],
+            @[@"地区代码", pvStr(prof[@"regionCode"])],
+            @[@"运行时间", [NSString stringWithFormat:@"%@ 秒", pvStr(prof[@"uptime"])]],
+            @[@"启动时间戳", pvStr(prof[@"bootTime"])],
+            @[@"亮度", pvStr(prof[@"brightness"])],
+            @[@"音量", pvStr(prof[@"volume"])],
+            @[@"电量", pvStr(prof[@"batteryLevel"])],
+            @[@"电池容量", [NSString stringWithFormat:@"%@ mAh", pvStr(prof[@"batteryCapacity"])]],
+            @[@"充电状态", pvStr(prof[@"batteryState"])],
+        ]);
+
+        add(@"芯片 / 内存", @[
+            @[@"CPU 型号", pvStr(prof[@"cpuModel"])],
+            @[@"CPU 核心数", pvStr(prof[@"cpuCores"])],
+            @[@"CPU 频率", [NSString stringWithFormat:@"%@ GHz", pvStr(prof[@"cpuFreq"])]],
+            @[@"GPU 型号", pvStr(prof[@"gpuModel"])],
+            @[@"GPU 核心数", pvStr(prof[@"gpuCores"])],
+            @[@"运行内存", [NSString stringWithFormat:@"%@ GB", pvStr(prof[@"memoryGB"])]],
+            @[@"内存字节", pvGB([sys[@"memTotal"] unsignedLongLongValue])],
+            @[@"可用内存", pvGB([sys[@"memFree"] unsignedLongLongValue])],
+        ]);
+
+        add(@"标识", @[
+            @[@"广告标识", pvStr(prof[@"idfa"])],
+            @[@"厂商标识", pvStr(prof[@"idfv"])],
+            @[@"设备令牌", pvStr(prof[@"deviceToken"])],
+            @[@"钥匙串标识", pvStr(prof[@"keychainId"])],
+            @[@"沙盒标记", pvStr(prof[@"sandboxId"])],
+            @[@"WY CAID", pvStr(prof[@"wyCaid"])],
+            @[@"CAID 磁盘扰动", pvStr(prof[@"caidDisk"])],
+            @[@"CAID 内存扰动", pvStr(prof[@"caidMem"])],
+            @[@"CAID 启动时间", pvStr(prof[@"caidBoot"])],
+            @[@"CAID 初始化时间", pvStr(prof[@"caidInit"])],
+            @[@"CAID 系统文件时间", pvStr(prof[@"caidSysFile"])],
+            @[@"浏览器标识", pvStr(prof[@"browserUA"])],
+        ]);
+
+        add(@"网络 / 定位", @[
+            @[@"外网 IP", pvStr(sys[@"ip"])],
+            @[@"IP 归属地", [NSString stringWithFormat:@"%@ %@ %@",
+                           pvStr(sys[@"ipCountry"]), pvStr(sys[@"ipRegion"]), pvStr(sys[@"ipCity"])]],
+            @[@"运营商", pvStr(prof[@"carrier"])],
+            @[@"运营商 MCC", pvStr(prof[@"carrierMCC"])],
+            @[@"运营商 MNC", pvStr(prof[@"carrierMNC"])],
+            @[@"网络类型", pvStr(prof[@"radio"])],
+            @[@"Wi-Fi 名称", pvStr(prof[@"ssid"])],
+            @[@"Wi-Fi 地址", pvStr(prof[@"wifiAddress"])],
+            @[@"路由器地址", pvStr(prof[@"routerAddress"] ?: prof[@"bssid"])],
+            @[@"Wi-Fi RSSI", pvStr(prof[@"wifiRSSI"])],
+            @[@"蜂窝 RSSI", pvStr(prof[@"cellRSSI"])],
+            @[@"蜂窝信号格数", pvStr(prof[@"cellBars"])],
+            @[@"定位（伪装）", [NSString stringWithFormat:@"%@  %.4f, %.4f",
+                            pvStr(prof[@"locationName"]),
+                            [prof[@"latitude"] doubleValue], [prof[@"longitude"] doubleValue]]],
+            @[@"蓝牙地址", pvStr(prof[@"blueAddress"])],
+            @[@"蓝牙名称", pvStr(prof[@"bluetoothName"])],
+        ]);
+
+        add(@"SIM", @[
+            @[@"手机号码", pvStr(prof[@"phone"] ?: @"" )],
+            @[@"SIM 卡数量", pvStr(prof[@"simCount"])],
+            @[@"SIM 卡模式", pvStr(prof[@"simMode"])],
+            @[@"SIM 卡显示", pvStr(prof[@"simDisplay"])],
+            @[@"主卡槽位", pvStr(prof[@"simSlot"])],
+        ]);
+
+        add(@"存储", @[
+            @[@"存储容量", [NSString stringWithFormat:@"%@ GB", pvStr(prof[@"diskGB"])]],
+            @[@"存储总容量", pvGB([sys[@"diskTotal"] unsignedLongLongValue])],
+            @[@"可用存储", pvGB([sys[@"diskFree"] unsignedLongLongValue])],
+        ]);
+        self.sections = secs;
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"设备参数";
+    self.view.backgroundColor = cBg();
+    self.tableView.backgroundColor = cBg();
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return (NSInteger)self.sections.count; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
+    return (NSInteger)[self.sections[s][@"rows"] count];
+}
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s {
+    return self.sections[s][@"title"];
+}
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [tv dequeueReusableCellWithIdentifier:@"p"];
+    if (!c) c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"p"];
+    NSArray *row = self.sections[ip.section][@"rows"][ip.row];
+    c.textLabel.text = row[0];
+    c.textLabel.font = [UIFont systemFontOfSize:14];
+    c.detailTextLabel.text = row[1];
+    c.detailTextLabel.font = [UIFont systemFontOfSize:12];
+    c.detailTextLabel.textColor = cSub();
+    c.detailTextLabel.adjustsFontSizeToFitWidth = YES;
+    c.detailTextLabel.minimumScaleFactor = 0.7;
+    c.selectionStyle = UITableViewCellSelectionStyleNone;
+    return c;
 }
 
 @end

@@ -1511,6 +1511,65 @@ static NSArray *userApps(void) {
     return out;
 }
 
+#pragma mark - 备份包导出 / 导入（换手机迁移）
+
+static NSDictionary *cmdExport(NSString *name) {
+    if (!name.length) return @{@"ok": @NO, @"msg": @"缺少备份名"};
+    NSString *src = [kProfileDir stringByAppendingPathComponent:name];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:src]) return @{@"ok": @NO, @"msg": @"没有这个备份"};
+    NSString *outDir = @"/var/mobile/Media/AKUNBackup";
+    sh([NSString stringWithFormat:@"mkdir -p '%@'", outDir]);
+    NSString *out = [outDir stringByAppendingPathComponent:[name stringByAppendingString:@".tar.gz"]];
+    NSDate *t0 = [NSDate date];
+    NSString *r = sh_out([NSString stringWithFormat:@"cd '%@' && tar -czf '%@' '%@' 2>&1; echo rc=$?",
+                          kProfileDir, out, name]);
+    unsigned long long size = [[[NSFileManager defaultManager] attributesOfItemAtPath:out error:nil] fileSize];
+    BOOL ok = size > 0 && [r containsString:@"rc=0"];
+    helper_log([NSString stringWithFormat:@"export %@ -> %@ ok=%d size=%llu %.2fs",
+                name, out, ok, size, -[t0 timeIntervalSinceNow]]);
+    if (!ok) return @{@"ok": @NO, @"msg": @"打包失败"};
+    return @{@"ok": @YES, @"path": out, @"size": @(size),
+             @"msg": [NSString stringWithFormat:@"已导出到 %@（%@），可在 Filza/爱思里取走",
+                      out, [NSByteCountFormatter stringFromByteCount:(long long)size
+                                                          countStyle:NSByteCountFormatterCountStyleFile]]};
+}
+
+static NSDictionary *cmdImport(NSString *name, NSString *file) {
+    if (!file.length) return @{@"ok": @NO, @"msg": @"缺少文件路径"};
+    if (![[NSFileManager defaultManager] fileExistsAtPath:file]) return @{@"ok": @NO, @"msg": @"文件不存在"};
+    NSString *tmp = [kStagingDir stringByAppendingPathComponent:@"import"];
+    sh([NSString stringWithFormat:@"rm -rf '%@'; mkdir -p '%@'", tmp, tmp]);
+    NSString *r = sh_out([NSString stringWithFormat:@"tar -xzf '%@' -C '%@' 2>&1; echo rc=$?", file, tmp]);
+    if (![r containsString:@"rc=0"]) {
+        sh([NSString stringWithFormat:@"rm -rf '%@'", tmp]);
+        return @{@"ok": @NO, @"msg": @"压缩包解不开（不是本工具导出的包？）"};
+    }
+    NSArray *items = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:tmp error:nil];
+    if (!items.count) return @{@"ok": @NO, @"msg": @"压缩包是空的"};
+    NSString *top = [tmp stringByAppendingPathComponent:items.firstObject];
+    NSString *dstName = name.length ? name : items.firstObject;
+    NSString *dst = [kProfileDir stringByAppendingPathComponent:dstName];
+    sh([NSString stringWithFormat:@"rm -rf '%@'; mkdir -p '%@'; mv '%@' '%@'; chown -R mobile:mobile '%@'",
+        dst, kProfileDir, top, dst, dst]);
+    // 注册表登记，列表里才看得到
+    NSMutableDictionary *reg = loadRegistry();
+    NSMutableArray *profs = [reg[@"profiles"] mutableCopy] ?: [NSMutableArray array];
+    BOOL exists = NO;
+    for (NSDictionary *p in profs) if ([p[@"name"] isEqualToString:dstName]) { exists = YES; break; }
+    if (!exists) {
+        [profs addObject:@{@"name": dstName,
+                           @"created": [NSDateFormatter localizedStringFromDate:[NSDate date]
+                                                                      dateStyle:NSDateFormatterShortStyle
+                                                                      timeStyle:NSDateFormatterShortStyle],
+                           @"phone": @""}];
+    }
+    reg[@"profiles"] = profs;
+    saveRegistry(reg);
+    sh([NSString stringWithFormat:@"rm -rf '%@'", tmp]);
+    helper_log([NSString stringWithFormat:@"import %@ -> %@", file, dst]);
+    return @{@"ok": @YES, @"msg": [NSString stringWithFormat:@"已导入备份：%@", dstName], @"name": dstName};
+}
+
 #pragma mark - 命令分发
 
 static NSDictionary *handleCommand(NSDictionary *req) {
@@ -1588,6 +1647,16 @@ static NSDictionary *handleCommand(NSDictionary *req) {
         helper_log([NSString stringWithFormat:@"set-target %@ ok=%d", b, ok]);
         return @{@"ok": @(ok), @"msg": ok ? [NSString stringWithFormat:@"目标应用：%@", req[@"name"] ?: b]
                                           : @"写入失败", @"target": st[@"target"]};
+    } else if ([cmd isEqualToString:@"export"]) {
+        dispatch_semaphore_wait(gWriteLock, DISPATCH_TIME_FOREVER);
+        NSDictionary *r = cmdExport(name);
+        dispatch_semaphore_signal(gWriteLock);
+        return r;
+    } else if ([cmd isEqualToString:@"import"]) {
+        dispatch_semaphore_wait(gWriteLock, DISPATCH_TIME_FOREVER);
+        NSDictionary *r = cmdImport(name, req[@"file"] ?: @"");
+        dispatch_semaphore_signal(gWriteLock);
+        return r;
     } else if ([cmd isEqualToString:@"backup"]) {
         dispatch_semaphore_wait(gWriteLock, DISPATCH_TIME_FOREVER);
         NSDictionary *r = cmdBackup(name);
