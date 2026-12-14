@@ -553,6 +553,13 @@ static NSArray *filterPool(NSArray *pool, NSArray *allowed, NSString *key) {
     return out.count ? out : pool;
 }
 
+// 5G 能力按机型判定：iPhone13,x（iPhone 12 系列）起才有 5G 基带。
+static BOOL deviceSupports5G(NSString *pt) {
+    if (pt.length < 8) return NO;
+    int gen = [[pt substringWithRange:NSMakeRange(6, 2)] intValue];
+    return gen >= 13;
+}
+
 // 补齐画像缺失字段；已有值保留不覆盖。
 static NSDictionary *ensureProfile(NSString *dir, NSString *account) {
     NSMutableDictionary *prof = [readProfileJSON(dir) mutableCopy] ?: [NSMutableDictionary dictionary];
@@ -584,13 +591,18 @@ static NSDictionary *ensureProfile(NSString *dir, NSString *account) {
     }
     if (!disk.count) disk = [diskAll mutableCopy];
 
-    // 网络制式：5G/4G/3G/2G 驻网，WiFi 表示仅 WiFi。
+    // 网络制式：5G 需机型支持；广电只有 4G/5G，不出 2G/3G。
     NSArray *radioSel = settingsList(st, @"radios");
+    BOOL fiveG = deviceSupports5G(dev[@"productType"]);
+    BOOL isCbn = [car[@"carrier"] isEqualToString:@"中国广电"];
     NSMutableArray<NSString *> *radioOk = [NSMutableArray array];
     for (NSString *r in RADIO_POOL()) {
-        if (!radioSel.count || [radioSel containsObject:r]) [radioOk addObject:r];
+        if (radioSel.count && ![radioSel containsObject:r]) continue;
+        if ([r isEqualToString:@"5G"] && !fiveG) continue;
+        if (isCbn && ([r isEqualToString:@"3G"] || [r isEqualToString:@"2G"])) continue;
+        [radioOk addObject:r];
     }
-    if (!radioOk.count) [radioOk addObjectsFromArray:RADIO_POOL()];
+    if (!radioOk.count) [radioOk addObject:fiveG ? @"5G" : @"4G"];
 
     // 系统版本：设备出厂版本之后 + 设置页勾选 + 真实 build。
     NSArray *verSel = settingsList(st, @"versions");

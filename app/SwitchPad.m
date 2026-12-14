@@ -132,6 +132,18 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
            NSStringFromCGRect(self.view.bounds),
            (unsigned long)countSub(self.view), masked,
            (unsigned long)self.backups.count]);
+    [self autoOpenSettingsIfRequested];
+}
+
+// 调试用：Documents/open_settings 存在时，启动后自动进设置页（便于 SSH 远程验证界面）。
+- (void)autoOpenSettingsIfRequested {
+    NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    NSString *flag = [doc stringByAppendingPathComponent:@"open_settings"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:flag]) return;
+    [fm removeItemAtPath:flag error:nil];
+    ss_log(@"autoOpenSettings triggered");
+    [self openSettings];
 }
 
 - (void)buildLayout {
