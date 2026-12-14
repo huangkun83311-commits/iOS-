@@ -14,5 +14,15 @@
     <string>/var/mobile/Switcher/helper.log</string>
     <key>StandardErrorPath</key>
     <string>/var/mobile/Switcher/helper.log</string>
+    <!-- 默认的 Background 类型会被系统按后台优先级节流，tar/chown 这种重活会被拖慢十倍；
+         改成交互级 + 提高优先级，备份/还原才不会被系统限速。 -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>Nice</key>
+    <integer>-10</integer>
+    <key>LowPriorityIO</key>
+    <false/>
+    <key>ThrottleInterval</key>
+    <integer>1</integer>
 </dict>
 </plist>
