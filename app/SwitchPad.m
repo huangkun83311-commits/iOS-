@@ -281,6 +281,7 @@ static NSString *prettyName(NSString *name) {
     if ([tab isEqualToString:lastTab]) return;
     lastTab = tab;
     NSInteger v = tab.integerValue;
+    ss_log([NSString stringWithFormat:@"applyDebugTab tab=%@ v=%ld doc=%@", tab, (long)v, doc]);
     if (v <= 0) return;
     [self showPanel:1];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)),
@@ -875,6 +876,9 @@ static NSString *prettyName(NSString *name) {
 - (void)showPanel:(NSInteger)idx {
     self.homePanel.hidden = (idx != 0);
     self.backupPanel.hidden = (idx != 1);
+    ss_log([NSString stringWithFormat:@"showPanel %ld home=%d backup=%d table=%lu",
+            (long)idx, self.homePanel.hidden, self.backupPanel.hidden,
+            (unsigned long)self.table.numberOfSections]);
     UIColor *active = cBlue();
     [self.tabHome setTitleColor:(idx == 0 ? active : cSub()) forState:UIControlStateNormal];
     [self.tabBackup setTitleColor:(idx == 1 ? active : cSub()) forState:UIControlStateNormal];
