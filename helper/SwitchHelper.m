@@ -1608,22 +1608,32 @@ static NSDictionary *cmdExport(NSArray *names, NSString *destDir) {
     sh([NSString stringWithFormat:@"mkdir -p '%@'", outDir]);
     NSString *base = ok.count == 1 ? ok.firstObject
                                   : [NSString stringWithFormat:@"AKUN-%@", timestampName()];
-    NSString *out = [outDir stringByAppendingPathComponent:[base stringByAppendingString:@".tar.gz"]];
-
     NSMutableString *list = [NSMutableString string];
     for (NSString *n in ok) [list appendFormat:@"'%@' ", n];
     NSDate *t0 = [NSDate date];
+
+    // 先试带压缩；很多越狱环境根本没有 gzip 可执行文件，就退回不压缩的 tar（同样是单个文件）。
+    NSString *gzp = [outDir stringByAppendingPathComponent:[base stringByAppendingString:@".tar.gz"]];
     NSString *r = sh_out([NSString stringWithFormat:@"cd '%@' && tar -czf '%@' %@ 2>&1; echo rc=$?",
-                          kProfileDir, out, list]);
-    unsigned long long size = [[[NSFileManager defaultManager] attributesOfItemAtPath:out error:nil] fileSize];
+                          kProfileDir, gzp, list]);
+    unsigned long long size = [[[NSFileManager defaultManager] attributesOfItemAtPath:gzp error:nil] fileSize];
     BOOL done = size > 0 && [r containsString:@"rc=0"];
+    NSString *out = gzp;
+    if (!done) {
+        out = [outDir stringByAppendingPathComponent:[base stringByAppendingString:@".tar"]];
+        r = sh_out([NSString stringWithFormat:@"cd '%@' && tar -cf '%@' %@ 2>&1; echo rc=$?",
+                    kProfileDir, out, list]);
+        size = [[[NSFileManager defaultManager] attributesOfItemAtPath:out error:nil] fileSize];
+        done = size > 0 && [r containsString:@"rc=0"];
+        helper_log([NSString stringWithFormat:@"export gzip 不可用，改打 tar：%@", r]);
+    }
     helper_log([NSString stringWithFormat:@"export %lu 条 -> %@ ok=%d size=%llu %.2fs",
                 (unsigned long)ok.count, out, done, size, -[t0 timeIntervalSinceNow]]);
     if (!done) return @{@"ok": @NO, @"msg": @"打包失败"};
     NSString *sz = [NSByteCountFormatter stringFromByteCount:(long long)size
                                                   countStyle:NSByteCountFormatterCountStyleFile];
     return @{@"ok": @YES, @"path": out, @"size": @(size), @"count": @(ok.count),
-             @"msg": [NSString stringWithFormat:@"已导出 %lu 条备份（%@）",
+             @"msg": [NSString stringWithFormat:@"已导出 %lu 条备份（%@，单文件可传另一台手机）",
                       (unsigned long)ok.count, sz]};
 }
 
@@ -1634,10 +1644,10 @@ static NSDictionary *cmdImport(NSString *name, NSString *file) {
     if (![fm fileExistsAtPath:file]) return @{@"ok": @NO, @"msg": @"文件不存在"};
     NSString *tmp = [kStagingDir stringByAppendingPathComponent:@"import"];
     sh([NSString stringWithFormat:@"rm -rf '%@'; mkdir -p '%@'", tmp, tmp]);
-    // 壳可能从“文件”里选到 .zip，也可能选到我们导出的 .tar.gz，两种都试。
+    // 壳可能从「文件」里选到 .zip、.tar.gz 或不压缩的 .tar，三种都试一遍。
     NSString *r = sh_out([NSString stringWithFormat:
-        @"tar -xzf '%@' -C '%@' >/dev/null 2>&1 || unzip -oq '%@' -d '%@' >/dev/null 2>&1; echo rc=$?",
-        file, tmp, file, tmp]);
+        @"tar -xzf '%@' -C '%@' >/dev/null 2>&1 || tar -xf '%@' -C '%@' >/dev/null 2>&1 || unzip -oq '%@' -d '%@' >/dev/null 2>&1; echo rc=$?",
+        file, tmp, file, tmp, file, tmp]);
     NSArray *top = [fm contentsOfDirectoryAtPath:tmp error:nil];
     if (!top.count) {
         sh([NSString stringWithFormat:@"rm -rf '%@'", tmp]);
