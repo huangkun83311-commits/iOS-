@@ -144,3 +144,32 @@ jobs:
         with:
           name: switchhelper-deb
           path: helper/packages/*.deb
+
+  merge:
+    needs: [build, app, helper]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dpkg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq dpkg
+
+      - name: Download three debs
+        uses: actions/download-artifact@v4
+        with:
+          path: dl
+
+      - name: Merge into one deb
+        run: |
+          set -e
+          T=$(ls dl/session-switch-deb/packages/*.deb | head -1)
+          H=$(ls dl/switchhelper-deb/*.deb | head -1)
+          A=$(ls dl/switchpad-app/*.deb | head -1)
+          echo "tweak=$T"; echo "helper=$H"; echo "app=$A"
+          sh packaging/merge.sh "$T" "$H" "$A" packaging/out
+
+      - name: Upload merged artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: akunbackup-allinone
+          path: packaging/out/*.deb
