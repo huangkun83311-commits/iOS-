@@ -19,7 +19,7 @@ static NSUInteger countSub(UIView *v);
 @class SettingsVC;
 
 @interface ParamsVC : UITableViewController
-@property (nonatomic, strong) NSArray<NSArray *> *sections;
+@property (nonatomic, strong) NSArray<NSDictionary *> *sections;
 - (instancetype)initWithProfile:(NSDictionary *)prof sys:(NSDictionary *)sys;
 @end
 
@@ -1486,15 +1486,19 @@ static NSString *pvGB(unsigned long long b) {
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return (NSInteger)self.sections.count; }
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
-    return (NSInteger)[self.sections[s][@"rows"] count];
+    NSDictionary *sec = self.sections[s];
+    return (NSInteger)[(NSArray *)sec[@"rows"] count];
 }
 - (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s {
-    return self.sections[s][@"title"];
+    NSDictionary *sec = self.sections[s];
+    return sec[@"title"] ?: @"";
 }
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [tv dequeueReusableCellWithIdentifier:@"p"];
     if (!c) c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"p"];
-    NSArray *row = self.sections[ip.section][@"rows"][ip.row];
+    NSDictionary *sec = self.sections[ip.section];
+    NSArray *rows = (NSArray *)sec[@"rows"];
+    NSArray *row = rows[ip.row];
     c.textLabel.text = row[0];
     c.textLabel.font = [UIFont systemFontOfSize:14];
     c.detailTextLabel.text = row[1];
