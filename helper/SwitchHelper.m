@@ -33,6 +33,7 @@ static NSString *targetExec(void) {
 }
 static void helper_log(NSString *msg);
 static BOOL appRunning(void);
+static NSDictionary *targetInfo(void);   // 实现放在后面（要读包信息），这里先声明给 cmdBackup 用
 static NSString * const kSwitchRoot = @"/var/mobile/Switcher";
 static NSString * const kProfileDir = @"/var/mobile/Switcher/profiles";
 static NSString * const kStagingDir = @"/var/mobile/Switcher/.staging";
