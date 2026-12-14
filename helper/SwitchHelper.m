@@ -1097,12 +1097,21 @@ static NSDictionary *helper_dispatch(NSString *dir, NSString *action) {
 }
 
 static void killApp(void) {
+    // 先礼后兵：SIGTERM 给它自己退出的机会（能正常把缓存刷盘），
+    // 1.5 秒还不走就 SIGKILL，否则后面打 tar 会抓到写了一半的容器。
     sh([NSString stringWithFormat:@"killall %@ 2>/dev/null", targetExec()]);
+    for (int i = 0; i < 3; i++) {
+        usleep(500 * 1000);
+        NSString *ps = sh_out([NSString stringWithFormat:@"ps -e -o comm= 2>/dev/null | grep -x '%@'", targetExec()]);
+        if (ps.length == 0) return;
+    }
+    sh([NSString stringWithFormat:@"killall -9 %@ 2>/dev/null", targetExec()]);
     for (int i = 0; i < 6; i++) {
         usleep(500 * 1000);
         NSString *ps = sh_out([NSString stringWithFormat:@"ps -e -o comm= 2>/dev/null | grep -x '%@'", targetExec()]);
         if (ps.length == 0) return;
     }
+    helper_log(@"killApp 超时：进程仍在运行");
 }
 
 // 只读探测：目标 App 此刻是否在运行。助手绝不主动拉起它，只在自己的容器/文件上作业。
@@ -1180,6 +1189,8 @@ static NSDictionary *cmdBackup(NSString *name) {
 
     // 打包前先让目标进程停下并刷掉偏好缓存，避免抓到写一半的 plist（不拉起、不跳转）。
     if (appRunning()) { killApp(); flushPrefs(); }
+    // 进程退出后 cfprefsd / 缓存守护可能还有一次异步落盘，留一点静默再打包。
+    usleep(400 * 1000);
     STAGE(@"pre-flush");
     NSString *staging = [kStagingDir stringByAppendingPathComponent:name];
     NSString *pdir = [kProfileDir stringByAppendingPathComponent:name];
@@ -1392,7 +1403,10 @@ static NSDictionary *cmdReset(void) {
     if ([b[@"ok"] boolValue]) {
         savedName = b[@"profile"][@"name"] ?: @"";
     } else {
-        helper_log([NSString stringWithFormat:@"reset 更新当前环境包失败: %@", b[@"msg"] ?: @""]);
+        // 备份没成功就绝不能往下清：清了等于把当前环境抹掉、又没包可还原。
+        helper_log([NSString stringWithFormat:@"reset 中止：当前环境备份失败 %@", b[@"msg"] ?: @""]);
+        return @{@"ok": @NO, @"msg": [NSString stringWithFormat:@"当前环境备份失败（%@），已中止清理，你的环境没动",
+                                      b[@"msg"] ?: @"未知原因"]};
     }
 
     // 2) 清空当前环境（只停不拉）。
