@@ -36,6 +36,7 @@ static BOOL appRunning(void);
 static NSString * const kSwitchRoot = @"/var/mobile/Switcher";
 static NSString * const kProfileDir = @"/var/mobile/Switcher/profiles";
 static NSString * const kStagingDir = @"/var/mobile/Switcher/.staging";
+static NSString * const kExportDir  = @"/var/mobile/Media/AKUNBackup";
 static NSString * const kActiveDir  = @"/var/mobile/Switcher/active";
 static NSString * const kRelProfile = @"Documents/.session/profile.json";
 
@@ -1590,9 +1591,179 @@ static NSDictionary *targetInfo(void) {
     return [t copy];
 }
 
+#pragma mark - 自带 zip 读写（设备上既没有 zip 也没有 gzip，只能自己来）
+
+// 只做 store（不压缩）模式：换机迁移看重的是"一个文件能拉走"，不是压得多小。
+static uint32_t ss_crc32(const uint8_t *p, size_t n) {
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(c & 1)));
+    }
+    return c ^ 0xFFFFFFFFu;
+}
+static void ss_put16(NSMutableData *d, uint16_t v) {
+    uint8_t b[2] = {(uint8_t)(v & 0xFF), (uint8_t)((v >> 8) & 0xFF)};
+    [d appendBytes:b length:2];
+}
+static void ss_put32(NSMutableData *d, uint32_t v) {
+    uint8_t b[4] = {(uint8_t)(v & 0xFF), (uint8_t)((v >> 8) & 0xFF),
+                    (uint8_t)((v >> 16) & 0xFF), (uint8_t)((v >> 24) & 0xFF)};
+    [d appendBytes:b length:4];
+}
+static uint32_t ss_get16(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8); }
+static uint32_t ss_get32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+// 把 names（每个是 profiles 下的一个环境目录）打成一个 zip，名字里保留 环境名/相对路径。
+static BOOL ss_zipWrite(NSString *zipPath, NSArray<NSString *> *names, NSUInteger *countOut) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *tmp = [zipPath stringByAppendingString:@".part"];
+    [fm removeItemAtPath:tmp error:nil];
+    FILE *f = fopen(tmp.UTF8String, "wb");
+    if (!f) return NO;
+
+    NSMutableData *central = [NSMutableData data];
+    unsigned long long off = 0;
+    NSUInteger count = 0;
+    NSDate *now = [NSDate date];
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDateComponents *dc = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
+                                          NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond)
+                                    fromDate:now];
+    uint16_t dosTime = (uint16_t)((dc.hour << 11) | (dc.minute << 5) | (dc.second / 2));
+    uint16_t dosDate = (uint16_t)(((dc.year - 1980) << 9) | (dc.month << 5) | dc.day);
+
+    for (NSString *name in names) {
+        NSString *root = [kProfileDir stringByAppendingPathComponent:name];
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:root isDirectory:&isDir] || !isDir) continue;
+        NSDirectoryEnumerator *e = [fm enumeratorAtPath:root];
+        for (NSString *rel in e) {
+            NSString *full = [root stringByAppendingPathComponent:rel];
+            BOOL d = NO;
+            if (![fm fileExistsAtPath:full isDirectory:&d] || d) continue;
+            NSData *data = [NSData dataWithContentsOfFile:full];
+            if (!data) continue;
+            NSData *nameData = [[name stringByAppendingPathComponent:rel] dataUsingEncoding:NSUTF8StringEncoding];
+            if (!nameData || nameData.length > 60000) continue;
+            uint32_t crc = ss_crc32(data.bytes, data.length);
+
+            NSMutableData *lh = [NSMutableData data];
+            ss_put32(lh, 0x04034b50);
+            ss_put16(lh, 20);            // version needed
+            ss_put16(lh, 0x0800);        // UTF-8 文件名
+            ss_put16(lh, 0);             // store
+            ss_put16(lh, dosTime);
+            ss_put16(lh, dosDate);
+            ss_put32(lh, crc);
+            ss_put32(lh, (uint32_t)data.length);
+            ss_put32(lh, (uint32_t)data.length);
+            ss_put16(lh, (uint16_t)nameData.length);
+            ss_put16(lh, 0);
+            [lh appendData:nameData];
+            fwrite(lh.bytes, 1, lh.length, f);
+            fwrite(data.bytes, 1, data.length, f);
+
+            ss_put32(central, 0x02014b50);
+            ss_put16(central, 20);
+            ss_put16(central, 20);
+            ss_put16(central, 0x0800);
+            ss_put16(central, 0);
+            ss_put16(central, dosTime);
+            ss_put16(central, dosDate);
+            ss_put32(central, crc);
+            ss_put32(central, (uint32_t)data.length);
+            ss_put32(central, (uint32_t)data.length);
+            ss_put16(central, (uint16_t)nameData.length);
+            ss_put16(central, 0);
+            ss_put16(central, 0);
+            ss_put16(central, 0);
+            ss_put16(central, 0);
+            ss_put32(central, 0);
+            ss_put32(central, (uint32_t)off);
+            [central appendData:nameData];
+
+            off += lh.length + data.length;
+            count++;
+        }
+    }
+    if (!count) { fclose(f); [fm removeItemAtPath:tmp error:nil]; return NO; }
+
+    unsigned long long cdOff = off;
+    fwrite(central.bytes, 1, central.length, f);
+    NSMutableData *eocd = [NSMutableData data];
+    ss_put32(eocd, 0x06054b50);
+    ss_put16(eocd, 0);
+    ss_put16(eocd, 0);
+    ss_put16(eocd, (uint16_t)count);
+    ss_put16(eocd, (uint16_t)count);
+    ss_put32(eocd, (uint32_t)central.length);
+    ss_put32(eocd, (uint32_t)cdOff);
+    ss_put16(eocd, 0);
+    fwrite(eocd.bytes, 1, eocd.length, f);
+    fclose(f);
+    [fm removeItemAtPath:zipPath error:nil];
+    if (![fm moveItemAtPath:tmp toPath:zipPath error:nil]) return NO;
+    if (countOut) *countOut = count;
+    return YES;
+}
+
+// 解开 store 模式的 zip（本工具导出的包）；遇到 deflate 直接给明确提示，不静默失败。
+static BOOL ss_zipExtract(NSString *zipPath, NSString *destDir, NSString **errMsg) {
+    NSData *d = [NSData dataWithContentsOfFile:zipPath];
+    if (!d.length) { if (errMsg) *errMsg = @"包读不出来"; return NO; }
+    const uint8_t *p = d.bytes;
+    size_t n = d.length;
+    if (n < 22) { if (errMsg) *errMsg = @"不是 zip"; return NO; }
+
+    // 从尾部找 EOCD
+    NSInteger eocd = -1;
+    size_t minPos = n > 66000 ? n - 66000 : 0;
+    for (NSInteger i = (NSInteger)n - 22; i >= (NSInteger)minPos; i--) {
+        if (ss_get32(p + i) == 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) { if (errMsg) *errMsg = @"不是 zip"; return NO; }
+    uint32_t cdCount = ss_get16(p + eocd + 10);
+    uint32_t cdSize = ss_get32(p + eocd + 12);
+    uint32_t cdOff = ss_get32(p + eocd + 16);
+    if (cdOff + cdSize > n) { if (errMsg) *errMsg = @"zip 结构损坏"; return NO; }
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    size_t pos = cdOff;
+    for (uint32_t k = 0; k < cdCount; k++) {
+        if (pos + 46 > n || ss_get32(p + pos) != 0x02014b50) { if (errMsg) *errMsg = @"zip 目录损坏"; return NO; }
+        uint32_t method = ss_get16(p + pos + 10);
+        uint32_t csize = ss_get32(p + pos + 20);
+        uint32_t nameLen = ss_get16(p + pos + 28);
+        uint32_t extraLen = ss_get16(p + pos + 30);
+        uint32_t commentLen = ss_get16(p + pos + 32);
+        uint32_t lho = ss_get32(p + pos + 42);
+        if (pos + 46 + nameLen > n) break;
+        NSString *name = [[NSString alloc] initWithBytes:p + pos + 46 length:nameLen encoding:NSUTF8StringEncoding];
+        pos += 46 + nameLen + extraLen + commentLen;
+        if (!name.length) continue;
+        if ([name hasPrefix:@"/"] || [name containsString:@".."]) continue;
+        if (method != 0) { if (errMsg) *errMsg = @"包是压缩过的，请用本工具导出的包"; return NO; }
+        if (lho + 30 > n || ss_get32(p + lho) != 0x04034b50) { if (errMsg) *errMsg = @"zip 数据损坏"; return NO; }
+        uint32_t lNameLen = ss_get16(p + lho + 26);
+        uint32_t lExtraLen = ss_get16(p + lho + 28);
+        size_t dataOff = (size_t)lho + 30 + lNameLen + lExtraLen;
+        if (dataOff + csize > n) { if (errMsg) *errMsg = @"zip 数据越界"; return NO; }
+        NSString *out = [destDir stringByAppendingPathComponent:name];
+        [fm createDirectoryAtPath:out.stringByDeletingLastPathComponent
+      withIntermediateDirectories:YES attributes:nil error:nil];
+        NSData *chunk = [NSData dataWithBytes:p + dataOff length:csize];
+        [chunk writeToFile:out atomically:YES];
+    }
+    return YES;
+}
+
 #pragma mark - 备份包导出 / 导入（换手机迁移）
 
-// names 支持一条或多条；多条打成一个包，包里就是各个环境目录，另一台手机导入即全部进列表。
+// names 支持一条或多条；多条打成一个 zip，包里就是各个环境目录，另一台手机导入即全部进列表。
+// 固定放在 /var/mobile/Media/AKUNBackup —— 爱思/文件 App 直接能看到、能拖进拖出。
 static NSDictionary *cmdExport(NSArray *names, NSString *destDir) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSMutableArray *ok = [NSMutableArray array];
@@ -1604,38 +1775,44 @@ static NSDictionary *cmdExport(NSArray *names, NSString *destDir) {
     }
     if (!ok.count) return @{@"ok": @NO, @"msg": @"没有可导出的备份"};
 
-    NSString *outDir = destDir.length ? destDir : @"/var/mobile/Media/AKUNBackup";
+    NSString *outDir = destDir.length ? destDir : kExportDir;
     sh([NSString stringWithFormat:@"mkdir -p '%@'", outDir]);
     NSString *base = ok.count == 1 ? ok.firstObject
                                   : [NSString stringWithFormat:@"AKUN-%@", timestampName()];
-    NSMutableString *list = [NSMutableString string];
-    for (NSString *n in ok) [list appendFormat:@"'%@' ", n];
+    NSString *out = [outDir stringByAppendingPathComponent:[base stringByAppendingString:@".zip"]];
     NSDate *t0 = [NSDate date];
-
-    // 先试带压缩；很多越狱环境根本没有 gzip 可执行文件，就退回不压缩的 tar（同样是单个文件）。
-    NSString *gzp = [outDir stringByAppendingPathComponent:[base stringByAppendingString:@".tar.gz"]];
-    NSString *r = sh_out([NSString stringWithFormat:@"cd '%@' && tar -czf '%@' %@ 2>&1; echo rc=$?",
-                          kProfileDir, gzp, list]);
-    unsigned long long size = [[[NSFileManager defaultManager] attributesOfItemAtPath:gzp error:nil] fileSize];
-    BOOL done = size > 0 && [r containsString:@"rc=0"];
-    NSString *out = gzp;
-    if (!done) {
-        out = [outDir stringByAppendingPathComponent:[base stringByAppendingString:@".tar"]];
-        r = sh_out([NSString stringWithFormat:@"cd '%@' && tar -cf '%@' %@ 2>&1; echo rc=$?",
-                    kProfileDir, out, list]);
-        size = [[[NSFileManager defaultManager] attributesOfItemAtPath:out error:nil] fileSize];
-        done = size > 0 && [r containsString:@"rc=0"];
-        [fm removeItemAtPath:gzp error:nil];   // 别留一个 0 字节的 .tar.gz 误导人
-        helper_log([NSString stringWithFormat:@"export gzip 不可用，改打 tar：%@", r]);
-    }
-    helper_log([NSString stringWithFormat:@"export %lu 条 -> %@ ok=%d size=%llu %.2fs",
-                (unsigned long)ok.count, out, done, size, -[t0 timeIntervalSinceNow]]);
-    if (!done) return @{@"ok": @NO, @"msg": @"打包失败"};
+    NSUInteger entries = 0;
+    BOOL done = ss_zipWrite(out, ok, &entries);
+    unsigned long long size = [[[NSFileManager defaultManager] attributesOfItemAtPath:out error:nil] fileSize];
+    helper_log([NSString stringWithFormat:@"export %lu 条 -> %@ ok=%d files=%lu size=%llu %.2fs",
+                (unsigned long)ok.count, out, done, (unsigned long)entries, size,
+                -[t0 timeIntervalSinceNow]]);
+    if (!done || !size) return @{@"ok": @NO, @"msg": @"打包失败（空间不够？）"};
     NSString *sz = [NSByteCountFormatter stringFromByteCount:(long long)size
                                                   countStyle:NSByteCountFormatterCountStyleFile];
     return @{@"ok": @YES, @"path": out, @"size": @(size), @"count": @(ok.count),
-             @"msg": [NSString stringWithFormat:@"已导出 %lu 条备份（%@，单文件可传另一台手机）",
-                      (unsigned long)ok.count, sz]};
+             @"msg": [NSString stringWithFormat:@"已导出 %lu 条（%@）\n%@",
+                      (unsigned long)ok.count, sz, out]};
+}
+
+// 导出目录里的包清单，给壳的「导入」二级页用。
+static NSDictionary *cmdPackages(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    sh([NSString stringWithFormat:@"mkdir -p '%@'; chown %d:%d '%@'", kExportDir, kMobileUid, kMobileGid, kExportDir]);
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:kExportDir error:nil]) {
+        if ([name hasPrefix:@"."]) continue;
+        NSString *p = [kExportDir stringByAppendingPathComponent:name];
+        NSDictionary *a = [fm attributesOfItemAtPath:p error:nil];
+        if (!a) continue;
+        [out addObject:@{@"name": name, @"path": p,
+                         @"size": a[NSFileSize] ?: @0,
+                         @"mtime": @([[a[NSFileModificationDate] description] length] ? [a[NSFileModificationDate] timeIntervalSince1970] : 0)}];
+    }
+    [out sortUsingComparator:^NSComparisonResult(NSDictionary *x, NSDictionary *y) {
+        return [y[@"mtime"] compare:x[@"mtime"]];
+    }];
+    return @{@"ok": @YES, @"dir": kExportDir, @"files": out};
 }
 
 // 一个包里可以有多个环境目录（也认“整个文件夹打进来”的包），逐个搬进 profiles 并登记。
@@ -1645,10 +1822,19 @@ static NSDictionary *cmdImport(NSString *name, NSString *file) {
     if (![fm fileExistsAtPath:file]) return @{@"ok": @NO, @"msg": @"文件不存在"};
     NSString *tmp = [kStagingDir stringByAppendingPathComponent:@"import"];
     sh([NSString stringWithFormat:@"rm -rf '%@'; mkdir -p '%@'", tmp, tmp]);
-    // 壳可能从「文件」里选到 .zip、.tar.gz 或不压缩的 .tar，三种都试一遍。
-    NSString *r = sh_out([NSString stringWithFormat:
-        @"tar -xzf '%@' -C '%@' >/dev/null 2>&1 || tar -xf '%@' -C '%@' >/dev/null 2>&1 || unzip -oq '%@' -d '%@' >/dev/null 2>&1; echo rc=$?",
-        file, tmp, file, tmp, file, tmp]);
+    // 支持 .zip（本工具导出的 store 包）和 .tar / .tar.gz（老包），都能解。
+    NSString *lower = file.lowercaseString;
+    BOOL unpacked = NO;
+    if ([lower hasSuffix:@".zip"]) {
+        NSString *em = nil;
+        unpacked = ss_zipExtract(file, tmp, &em);
+        if (!unpacked) helper_log([NSString stringWithFormat:@"import zip: %@", em ?: @""]);
+    }
+    if (!unpacked) {
+        sh_out([NSString stringWithFormat:
+            @"tar -xzf '%@' -C '%@' >/dev/null 2>&1 || tar -xf '%@' -C '%@' >/dev/null 2>&1; echo rc=$?",
+            file, tmp, file, tmp]);
+    }
     NSArray *top = [fm contentsOfDirectoryAtPath:tmp error:nil];
     if (!top.count) {
         sh([NSString stringWithFormat:@"rm -rf '%@'", tmp]);
@@ -1797,6 +1983,8 @@ static NSDictionary *handleCommand(NSDictionary *req) {
         helper_log([NSString stringWithFormat:@"set-target %@ ok=%d", b, ok]);
         return @{@"ok": @(ok), @"msg": ok ? [NSString stringWithFormat:@"目标应用：%@", req[@"name"] ?: b]
                                           : @"写入失败", @"target": st[@"target"]};
+    } else if ([cmd isEqualToString:@"packages"]) {
+        return cmdPackages();
     } else if ([cmd isEqualToString:@"export"]) {
         NSArray *names = [req[@"names"] isKindOfClass:NSArray.class] ? req[@"names"]
                         : (name.length ? @[name] : @[]);

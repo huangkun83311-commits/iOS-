@@ -29,6 +29,7 @@ static NSUInteger countSub(UIView *v);
 @property (nonatomic, strong) UITextField *search;
 @property (nonatomic, strong) UILabel *countLabel;
 @property (nonatomic, copy) void (^onSelect)(NSDictionary *app);
+- (UIImage *)scaled:(UIImage *)img size:(CGFloat)side;
 @end
 
 @interface SettingsVC : UITableViewController
@@ -42,6 +43,16 @@ static NSUInteger countSub(UIView *v);
 @property (nonatomic, weak) SettingsVC *owner;
 @property (nonatomic, strong) NSDictionary *group;
 - (instancetype)initWithGroup:(NSDictionary *)g owner:(SettingsVC *)owner;
+@end
+
+// 导出 / 导入的二级页：先看清路径和内容，再确认。
+@interface TransferVC : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, assign) NSInteger mode;        // 0 导出 1 导入
+@property (nonatomic, strong) NSArray<NSDictionary *> *items;
+@property (nonatomic, copy) NSString *dir;
+@property (nonatomic, copy) NSString *pickedPath;
+@property (nonatomic, copy) void (^onDone)(void);
+- (instancetype)initWithMode:(NSInteger)mode items:(NSArray *)items dir:(NSString *)dir;
 @end
 
 #pragma mark - 助手客户端（本地 Unix socket）
@@ -179,6 +190,7 @@ static NSString *prettyName(NSString *name) {
 @property (nonatomic, copy) NSString *targetIconBundle;
 @property (nonatomic, strong) NSMutableSet<NSString *> *picked;
 @property (nonatomic, strong) UIButton *allBtn;
+- (UIImage *)scaled:(UIImage *)img size:(CGFloat)side;
 @end
 
 @implementation RootVC
@@ -306,10 +318,10 @@ static NSString *prettyName(NSString *name) {
     UIView *env = cardView();
     UIView *envIcon = [[UIView alloc] init];
     envIcon.backgroundColor = [cBlue() colorWithAlphaComponent:0.12];
-    envIcon.layer.cornerRadius = 14;
+    envIcon.layer.cornerRadius = 10;
     envIcon.translatesAutoresizingMaskIntoConstraints = NO;
     [env addSubview:envIcon];
-    UILabel *envGlyph = label(@"移", 20, cBlue(), UIFontWeightBold);
+    UILabel *envGlyph = label(@"移", 14, cBlue(), UIFontWeightBold);
     envGlyph.textAlignment = NSTextAlignmentCenter;
     [envIcon addSubview:envGlyph];
 
@@ -325,8 +337,8 @@ static NSString *prettyName(NSString *name) {
     [NSLayoutConstraint activateConstraints:@[
         [envIcon.topAnchor constraintEqualToAnchor:env.topAnchor constant:14],
         [envIcon.leadingAnchor constraintEqualToAnchor:env.leadingAnchor constant:14],
-        [envIcon.widthAnchor constraintEqualToConstant:52],
-        [envIcon.heightAnchor constraintEqualToConstant:52],
+        [envIcon.widthAnchor constraintEqualToConstant:36],
+        [envIcon.heightAnchor constraintEqualToConstant:36],
         [envGlyph.centerXAnchor constraintEqualToAnchor:envIcon.centerXAnchor],
         [envGlyph.centerYAnchor constraintEqualToAnchor:envIcon.centerYAnchor],
 
@@ -429,7 +441,7 @@ static NSString *prettyName(NSString *name) {
     target.layer.cornerRadius = 14;
     self.targetIconView = [[UIImageView alloc] init];
     self.targetIconView.backgroundColor = [UIColor colorWithWhite:0.93 alpha:1];
-    self.targetIconView.layer.cornerRadius = 8;
+    self.targetIconView.layer.cornerRadius = 6;
     self.targetIconView.clipsToBounds = YES;
     self.targetIconView.translatesAutoresizingMaskIntoConstraints = NO;
     [target addSubview:self.targetIconView];
@@ -443,8 +455,8 @@ static NSString *prettyName(NSString *name) {
     [NSLayoutConstraint activateConstraints:@[
         [self.targetIconView.leadingAnchor constraintEqualToAnchor:target.leadingAnchor constant:12],
         [self.targetIconView.centerYAnchor constraintEqualToAnchor:target.centerYAnchor],
-        [self.targetIconView.widthAnchor constraintEqualToConstant:30],
-        [self.targetIconView.heightAnchor constraintEqualToConstant:30],
+        [self.targetIconView.widthAnchor constraintEqualToConstant:24],
+        [self.targetIconView.heightAnchor constraintEqualToConstant:24],
 
         [tTitle.topAnchor constraintEqualToAnchor:target.topAnchor constant:10],
         [tTitle.leadingAnchor constraintEqualToAnchor:self.targetIconView.trailingAnchor constant:10],
@@ -503,47 +515,20 @@ static NSString *prettyName(NSString *name) {
     UIView *panel = [[UIView alloc] init];
     panel.translatesAutoresizingMaskIntoConstraints = NO;
 
-    UILabel *title = label(@"备份记录", 22, cText(), UIFontWeightBold);
+    UILabel *title = label(@"备份记录", 20, cText(), UIFontWeightBold);
     [panel addSubview:title];
 
-    self.sortBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.sortBtn setTitle:@"⇅ 最新在前" forState:UIControlStateNormal];
-    [self.sortBtn setTitleColor:cBlue() forState:UIControlStateNormal];
-    self.sortBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-    self.sortBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.sortBtn addTarget:self action:@selector(toggleSort) forControlEvents:UIControlEventTouchUpInside];
-    [panel addSubview:self.sortBtn];
-
-    UIButton *reload = [UIButton buttonWithType:UIButtonTypeSystem];
-    [reload setTitle:@"刷新" forState:UIControlStateNormal];
-    [reload setTitleColor:cBlue() forState:UIControlStateNormal];
-    reload.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-    reload.translatesAutoresizingMaskIntoConstraints = NO;
-    [reload addTarget:self action:@selector(reloadList) forControlEvents:UIControlEventTouchUpInside];
-    [panel addSubview:reload];
-
-    UITextField *search = [[UITextField alloc] init];
-    search.placeholder = @"搜索备份名称 / 号码";
-    search.font = [UIFont systemFontOfSize:14];
-    search.backgroundColor = [UIColor colorWithWhite:0.93 alpha:1];
-    search.layer.cornerRadius = 10;
-    search.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 1)];
-    search.leftViewMode = UITextFieldViewModeAlways;
-    search.clearButtonMode = UITextFieldViewModeWhileEditing;
-    search.returnKeyType = UIReturnKeySearch;
-    search.delegate = self;
-    search.translatesAutoresizingMaskIntoConstraints = NO;
-    [search addTarget:self action:@selector(searchChanged:) forControlEvents:UIControlEventEditingChanged];
-    [panel addSubview:search];
-
-    self.statLabel = label(@"共 0 条备份", 13, cSub(), UIFontWeightRegular);
+    self.statLabel = label(@"共 0 条", 12, cSub(), UIFontWeightRegular);
+    self.statLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [panel addSubview:self.statLabel];
 
-    // 全选 / 导出 / 上一个 / 下一个 / 导入（导出一个包换手机用）
+    // 工具条就四件事：全选 / 导出 / 上一个 / 下一个 / 导入，全放最上面
     UIView *tools = [[UIView alloc] init];
+    tools.backgroundColor = [UIColor colorWithWhite:0.96 alpha:1];
+    tools.layer.cornerRadius = 9;
     tools.translatesAutoresizingMaskIntoConstraints = NO;
     [panel addSubview:tools];
-    NSArray *toolNames = @[@"全选", @"导出", @"▲ 上一个", @"▼ 下一个", @"导入"];
+    NSArray *toolNames = @[@"全选", @"导出", @"▲ 上一条", @"▼ 下一条", @"导入"];
     NSMutableArray *toolBtns = [NSMutableArray array];
     for (NSUInteger i = 0; i < toolNames.count; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -571,32 +556,22 @@ static NSString *prettyName(NSString *name) {
     self.table.delegate = self;
     self.table.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.table.backgroundColor = UIColor.clearColor;
-    self.table.rowHeight = 74;
+    self.table.rowHeight = 54;
     [panel addSubview:self.table];
 
     [NSLayoutConstraint activateConstraints:@[
-        [title.topAnchor constraintEqualToAnchor:panel.topAnchor constant:6],
-        [title.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:4],
+        [title.topAnchor constraintEqualToAnchor:panel.topAnchor constant:4],
+        [title.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:2],
 
-        [reload.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
-        [reload.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-4],
-        [self.sortBtn.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
-        [self.sortBtn.trailingAnchor constraintEqualToAnchor:reload.leadingAnchor constant:-14],
+        [self.statLabel.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
+        [self.statLabel.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-2],
 
-        [search.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:12],
-        [search.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
-        [search.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
-        [search.heightAnchor constraintEqualToConstant:38],
-
-        [tools.topAnchor constraintEqualToAnchor:search.bottomAnchor constant:8],
+        [tools.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:10],
         [tools.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
         [tools.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
-        [tools.heightAnchor constraintEqualToConstant:30],
+        [tools.heightAnchor constraintEqualToConstant:32],
 
-        [self.statLabel.topAnchor constraintEqualToAnchor:tools.bottomAnchor constant:8],
-        [self.statLabel.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:4],
-
-        [self.table.topAnchor constraintEqualToAnchor:self.statLabel.bottomAnchor constant:8],
+        [self.table.topAnchor constraintEqualToAnchor:tools.bottomAnchor constant:8],
         [self.table.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
         [self.table.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
         [self.table.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor],
@@ -605,12 +580,18 @@ static NSString *prettyName(NSString *name) {
     return panel;
 }
 
+// 「导入」二级页：列固定目录里的包 → 点选 → 确认导入
 - (void)pickImport {
-    UIDocumentPickerViewController *p =
-        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData]];
-    p.delegate = self;
-    p.allowsMultipleSelection = NO;
-    [self presentViewController:p animated:YES completion:nil];
+    __weak typeof(self) wself = self;
+    [self runCommand:@{@"cmd": @"packages"} then:^(NSDictionary *r) {
+        typeof(self) s = wself;
+        if (!s) return;
+        NSArray *files = r[@"files"];
+        NSString *dir = r[@"dir"] ?: @"/var/mobile/Media/AKUNBackup";
+        TransferVC *t = [[TransferVC alloc] initWithMode:1 items:(files ?: @[]) dir:dir];
+        t.onDone = ^{ [s refresh]; };
+        [s.navigationController pushViewController:t animated:YES];
+    }];
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)c didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
@@ -619,7 +600,7 @@ static NSString *prettyName(NSString *name) {
     NSData *d = [NSData dataWithContentsOfURL:u];
     if (!d.length) { [self toast:@"读不到这个文件"]; return; }
     NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
-    NSString *dst = [doc stringByAppendingPathComponent:@"import.tar.gz"];
+    NSString *dst = [doc stringByAppendingPathComponent:@"import.zip"];
     if (![d writeToFile:dst atomically:YES]) { [self toast:@"写入失败"]; return; }
     [self runCommand:@{@"cmd": @"import", @"file": dst}];
 }
@@ -628,7 +609,7 @@ static NSString *prettyName(NSString *name) {
     NSArray *vis = [self visibleBackups];
     if (b.tag == 4) { [self pickImport]; return; }          // 导入
     if (b.tag == 0) { [self toggleSelectAll]; return; }     // 全选 / 取消
-    if (b.tag == 1) { [self exportPicked]; return; }        // 导出成一个包
+    if (b.tag == 1) { [self exportPicked]; return; }        // 导出成一个 zip
     // 上一个 / 下一个：真正切到相邻那条备份，不是只弹提示
     if (!vis.count) { [self toast:@"还没有备份记录"]; return; }
     if (self.picked.count) { [self toast:@"先点「取消」退出多选"]; return; }
@@ -637,6 +618,7 @@ static NSString *prettyName(NSString *name) {
         if ([vis[i][@"name"] isEqualToString:self.activeName]) { idx = (NSInteger)i; break; }
     }
     NSInteger next = b.tag == 2 ? idx - 1 : idx + 1;
+    if (idx < 0) next = (b.tag == 2 ? 0 : 0);
     if (next < 0 || next >= (NSInteger)vis.count) { [self toast:@"已经到头了"]; return; }
     self.cursor = next;
     [self.table selectRowAtIndexPath:[NSIndexPath indexPathForRow:next inSection:0]
@@ -663,8 +645,8 @@ static NSString *prettyName(NSString *name) {
     if (!all) for (NSDictionary *p in vis) if (p[@"name"]) [self.picked addObject:p[@"name"]];
     [self.allBtn setTitle:(all ? @"全选" : @"取消") forState:UIControlStateNormal];
     [self.table reloadData];
-    self.statLabel.text = all ? [NSString stringWithFormat:@"共 %lu 条备份", (unsigned long)vis.count]
-                              : [NSString stringWithFormat:@"已选 %lu / 共 %lu 条",
+    self.statLabel.text = all ? [NSString stringWithFormat:@"共 %lu 条", (unsigned long)vis.count]
+                              : [NSString stringWithFormat:@"已选 %lu / %lu",
                                  (unsigned long)self.picked.count, (unsigned long)vis.count];
 }
 
@@ -679,23 +661,12 @@ static NSString *prettyName(NSString *name) {
         for (NSDictionary *p in vis) if (p[@"name"]) [names addObject:p[@"name"]];
     }
     if (!names.count) { [self toast:@"没有可导出的备份"]; return; }
-    NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
-    [self runCommand:@{@"cmd": @"export", @"names": names, @"dest": doc} share:YES];
-}
-
-- (void)toggleSort {
-    self.sortLatest = !self.sortLatest;
-    [self.sortBtn setTitle:(self.sortLatest ? @"⇅ 最新在前" : @"⇅ 最旧在前") forState:UIControlStateNormal];
-    [self.table reloadData];
-}
-
-- (void)searchChanged:(UITextField *)f {
-    self.keyword = f.text ?: @"";
-    [self reloadTable];
-}
-
-- (void)reloadList {
-    [self refresh];
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSString *n in names) [items addObject:@{@"name": n, @"label": prettyName(n)}];
+    TransferVC *t = [[TransferVC alloc] initWithMode:0 items:items dir:@"/var/mobile/Media/AKUNBackup"];
+    __weak typeof(self) wself = self;
+    t.onDone = ^{ [wself refresh]; };
+    [self.navigationController pushViewController:t animated:YES];
 }
 
 
@@ -957,6 +928,19 @@ static NSString *prettyName(NSString *name) {
     [self runCommand:req share:NO];
 }
 
+// 静默取数据：不弹提示，直接把结果交给回调（给「导入」二级页列包用）。
+- (void)runCommand:(NSDictionary *)req then:(void (^)(NSDictionary *resp))then {
+    [self setBusy:YES];
+    __weak typeof(self) wself = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary *resp = helperCall(req);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [wself setBusy:NO];
+            if (then) then(resp);
+        });
+    });
+}
+
 // share=YES：导出成功就把压缩包直接丢进系统分享面板（存到「文件」/隔空投送到另一台手机）。
 - (void)runCommand:(NSDictionary *)req share:(BOOL)share {
     ss_log([NSString stringWithFormat:@"runCommand %@", req[@"cmd"]]);
@@ -1013,18 +997,18 @@ static NSString *prettyName(NSString *name) {
     return (NSInteger)[self visibleBackups].count;
 }
 
-// 橙色小图标 + 名称 + 副标题（运营商/号码 + 时间），贴合参考产品的卡片行。
+// 小图标 + 名称 + 副标题（运营商/号码 + 时间），贴合参考产品的卡片行。
 - (UIImage *)badgeImageWithText:(NSString *)t {
-    CGSize s = CGSizeMake(40, 40);
+    CGSize s = CGSizeMake(26, 26);
     UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:s];
     return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 40, 40) cornerRadius:10];
+        UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 26, 26) cornerRadius:7];
         [cOrange() setFill];
         [p fill];
-        NSDictionary *attr = @{NSFontAttributeName: [UIFont systemFontOfSize:15 weight:UIFontWeightBold],
+        NSDictionary *attr = @{NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightBold],
                                NSForegroundColorAttributeName: UIColor.whiteColor};
         CGSize ts = [t sizeWithAttributes:attr];
-        [t drawAtPoint:CGPointMake((40 - ts.width) / 2, (40 - ts.height) / 2) withAttributes:attr];
+        [t drawAtPoint:CGPointMake((26 - ts.width) / 2, (26 - ts.height) / 2) withAttributes:attr];
     }];
 }
 
@@ -1036,16 +1020,17 @@ static NSString *prettyName(NSString *name) {
     NSDictionary *p = vis[indexPath.row];
     cell.backgroundColor = UIColor.whiteColor;
     cell.contentView.backgroundColor = UIColor.whiteColor;
-    // 有目标应用真实图标就用它，没有才退回橙色字牌
+    // 有目标应用真实图标就用它，没有才退回橙色字牌（26pt 小图标，别撑满整行）
     NSString *tName = self.targetInfo[@"name"] ?: @"中国移动";
-    cell.imageView.image = self.targetIcon ?: [self badgeImageWithText:[tName substringToIndex:1]];
-    cell.imageView.layer.cornerRadius = 10;
+    UIImage *ico = self.targetIcon ?: [self badgeImageWithText:[tName substringToIndex:1]];
+    cell.imageView.image = [self scaled:ico size:26];
+    cell.imageView.layer.cornerRadius = 7;
     cell.imageView.clipsToBounds = YES;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     NSString *name = p[@"name"] ?: @"";
     NSString *sub = p[@"masked"] ?: p[@"phone"] ?: tName;
     cell.textLabel.text = prettyName(name);
-    cell.textLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     BOOL isActive = [name isEqualToString:self.activeName];
     BOOL picked = [self.picked containsObject:name];
     cell.textLabel.textColor = (isActive || picked) ? cBlue() : cText();
@@ -1053,19 +1038,28 @@ static NSString *prettyName(NSString *name) {
     cell.detailTextLabel.text = [NSString stringWithFormat:@"%@%@%@", sub, tail,
                                  isActive ? @" · 当前使用" : @""];
     cell.detailTextLabel.textColor = cSub();
-    cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
+    cell.detailTextLabel.font = [UIFont systemFontOfSize:11];
     if (self.picked.count) {                       // 多选态：显示勾选
         cell.accessoryType = picked ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     } else {
         cell.accessoryType = isActive ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     }
     cell.tintColor = cBlue();
-    cell.separatorInset = UIEdgeInsetsMake(0, 66, 0, 16);
+    cell.separatorInset = UIEdgeInsetsMake(0, 52, 0, 14);
     return cell;
 }
 
+// 缩到指定方形尺寸，避免系统按原始像素放大
+- (UIImage *)scaled:(UIImage *)img size:(CGFloat)side {
+    if (!img) return nil;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side)];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [img drawInRect:CGRectMake(0, 0, side, side)];
+    }];
+}
+
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    return 72;
+    return 52;
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
@@ -1132,6 +1126,166 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
         NSDictionary *p = vis[indexPath.row];
         [self runCommand:@{@"cmd": @"delete", @"name": p[@"name"] ?: @""}];
     }
+}
+
+@end
+
+#pragma mark - 导出 / 导入二级页（先看清路径和内容，再确认）
+
+@implementation TransferVC {
+    UITableView *_table;
+    UILabel *_pathLabel;
+    UIButton *_confirm;
+}
+
+- (instancetype)initWithMode:(NSInteger)mode items:(NSArray *)items dir:(NSString *)dir {
+    self = [super initWithNibName:nil bundle:nil];
+    if (self) {
+        _mode = mode;
+        _items = items ?: @[];
+        _dir = dir ?: @"/var/mobile/Media/AKUNBackup";
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = cBg();
+    self.title = (self.mode == 0 ? @"导出备份包" : @"导入备份包");
+
+    UILabel *tip = label((self.mode == 0 ? @"以下备份会打成一个 zip，爱思可直接取走"
+                                         : @"把 zip 放进这个目录，点选后确认导入"), 13, cSub(), UIFontWeightRegular);
+    tip.numberOfLines = 0;
+    tip.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:tip];
+
+    _pathLabel = label(self.dir, 12, cBlue(), UIFontWeightMedium);
+    _pathLabel.numberOfLines = 0;
+    _pathLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_pathLabel];
+
+    _table = [[UITableView alloc] init];
+    _table.backgroundColor = UIColor.whiteColor;
+    _table.layer.cornerRadius = 12;
+    _table.rowHeight = 52;
+    _table.dataSource = self;
+    _table.delegate = self;
+    _table.separatorInset = UIEdgeInsetsMake(0, 16, 0, 16);
+    _table.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_table];
+
+    _confirm = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_confirm setTitle:(self.mode == 0 ? @"确认导出" : @"确认导入") forState:UIControlStateNormal];
+    [_confirm setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    _confirm.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    _confirm.backgroundColor = cBlue();
+    _confirm.layer.cornerRadius = 12;
+    _confirm.translatesAutoresizingMaskIntoConstraints = NO;
+    [_confirm addTarget:self action:@selector(confirmTap) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:_confirm];
+
+    UILayoutGuide *g = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [tip.topAnchor constraintEqualToAnchor:g.topAnchor constant:14],
+        [tip.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:16],
+        [tip.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-16],
+
+        [_pathLabel.topAnchor constraintEqualToAnchor:tip.bottomAnchor constant:6],
+        [_pathLabel.leadingAnchor constraintEqualToAnchor:tip.leadingAnchor],
+        [_pathLabel.trailingAnchor constraintEqualToAnchor:tip.trailingAnchor],
+
+        [_table.topAnchor constraintEqualToAnchor:_pathLabel.bottomAnchor constant:12],
+        [_table.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:14],
+        [_table.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-14],
+        [_table.bottomAnchor constraintEqualToAnchor:_confirm.topAnchor constant:-12],
+
+        [_confirm.leadingAnchor constraintEqualToAnchor:_table.leadingAnchor],
+        [_confirm.trailingAnchor constraintEqualToAnchor:_table.trailingAnchor],
+        [_confirm.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-16],
+        [_confirm.heightAnchor constraintEqualToConstant:46],
+    ]];
+
+    if (self.mode == 1 && self.items.count) [self pickFirst];
+}
+
+- (void)pickFirst {
+    self.pickedPath = self.items.firstObject[@"path"];
+    [_table reloadData];
+}
+
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section { return (NSInteger)self.items.count; }
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:@"t"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"t"];
+    NSDictionary *it = self.items[ip.row];
+    if (self.mode == 0) {
+        cell.textLabel.text = it[@"label"] ?: it[@"name"];         // 导出：列出将要打包的备份
+        cell.textLabel.font = [UIFont systemFontOfSize:14];
+        cell.detailTextLabel.text = it[@"name"];
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:10];
+        cell.detailTextLabel.textColor = cSub();
+        cell.accessoryType = UITableViewCellAccessoryNone;
+    } else {
+        cell.textLabel.text = it[@"name"];                        // 导入：列出目录里的包
+        cell.textLabel.font = [UIFont systemFontOfSize:14];
+        long long sz = [it[@"size"] longLongValue];
+        cell.detailTextLabel.text = [NSByteCountFormatter stringFromByteCount:sz
+                                                                  countStyle:NSByteCountFormatterCountStyleFile];
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:11];
+        cell.detailTextLabel.textColor = cSub();
+        BOOL sel = [it[@"path"] isEqualToString:self.pickedPath];
+        cell.accessoryType = sel ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        cell.tintColor = cBlue();
+    }
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    if (self.mode != 1) return;
+    self.pickedPath = self.items[ip.row][@"path"];
+    [tv reloadData];
+}
+
+- (void)confirmTap {
+    NSDictionary *req = nil;
+    if (self.mode == 0) {
+        NSMutableArray *names = [NSMutableArray array];
+        for (NSDictionary *it in self.items) if (it[@"name"]) [names addObject:it[@"name"]];
+        if (!names.count) { [self alert:@"没有可导出的备份"]; return; }
+        req = @{@"cmd": @"export", @"names": names};
+    } else {
+        if (!self.pickedPath.length) { [self alert:@"先点一个包"]; return; }
+        req = @{@"cmd": @"import", @"file": self.pickedPath};
+    }
+    _confirm.enabled = NO;
+    __weak typeof(self) wself = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary *r = helperCall(req);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            typeof(self) s = wself;
+            if (!s) return;
+            s->_confirm.enabled = YES;
+            if (s.onDone) s.onDone();
+            NSString *msg = r[@"msg"] ?: (r[@"ok"] ? @"完成" : @"失败");
+            UIAlertController *a = [UIAlertController alertControllerWithTitle:(r[@"ok"] ? @"完成" : @"失败")
+                                                                      message:msg
+                                                               preferredStyle:UIAlertControllerStyleAlert];
+            [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *x) {
+                if ([r[@"ok"] boolValue]) [s.navigationController popViewControllerAnimated:YES];
+            }]];
+            [s presentViewController:a animated:YES completion:nil];
+        });
+    });
+}
+
+- (void)alert:(NSString *)m {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"提示" message:m
+                                                              preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 @end
@@ -1372,7 +1526,7 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     self.view.backgroundColor = cBg();
     self.tableView.backgroundColor = cBg();
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-    self.tableView.rowHeight = 64;
+    self.tableView.rowHeight = 52;
     self.navigationItem.rightBarButtonItem =
         [[UIBarButtonItem alloc] initWithTitle:@"完成" style:UIBarButtonItemStyleDone
                                         target:self action:@selector(closeSelf)];
@@ -1401,6 +1555,14 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
 }
 
 - (void)closeSelf { [self dismissViewControllerAnimated:YES completion:nil]; }
+
+- (UIImage *)scaled:(UIImage *)img size:(CGFloat)side {
+    if (!img) return nil;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side)];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [img drawInRect:CGRectMake(0, 0, side, side)];
+    }];
+}
 
 - (void)loadApps {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -1455,8 +1617,8 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     cell.detailTextLabel.textColor = cSub();
     NSData *iconData = [[NSData alloc] initWithBase64EncodedString:a[@"icon"] ?: @""
                                                           options:NSDataBase64DecodingIgnoreUnknownCharacters];
-    cell.imageView.image = iconData.length ? [UIImage imageWithData:iconData] : nil;
-    cell.imageView.layer.cornerRadius = 10;
+    cell.imageView.image = iconData.length ? [self scaled:[UIImage imageWithData:iconData] size:26] : nil;
+    cell.imageView.layer.cornerRadius = 7;
     cell.imageView.clipsToBounds = YES;
     BOOL sel = [a[@"bundle"] isEqualToString:self.targetBundle];
     cell.accessoryType = sel ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
