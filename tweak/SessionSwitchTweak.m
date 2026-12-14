@@ -623,7 +623,11 @@ static void ss_init(void) {
     // 先安装 C 层 hook，再主动读取验证。
     ss_install_c_hooks();
     ss_cmd_listen();
-    // 等进程自身初始化完成再补钥匙串，避免与 App 启动抢跑。
+    // 钥匙串必须在 App 自己读凭证之前就位：构造函数早于 didFinishLaunching，先同步导一次，
+    // 失败再 1s / 3s 各兜底重试一次（成功后标记被删，后续调用直接返回）。
+    ss_pending_keychain_import();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ ss_pending_keychain_import(); });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ ss_pending_keychain_import(); });
     ss_probe("profile", ss_profile().description ?: @"(nil)");

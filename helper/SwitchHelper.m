@@ -32,6 +32,9 @@ static NSString * const kRelProfile = @"Documents/.session/profile.json";
     helper_log([NSString stringWithFormat:@"  stage %@ %.2fs", _label, [__now timeIntervalSinceDate:__stageT]]); \
     __stageT = __now; \
 } while (0)
+
+// 写操作（备份/还原/清理/删除）串行化；只读查询（list/current）不受影响。
+static dispatch_semaphore_t gWriteLock;
 static NSString * const kRelKeychain = @"Documents/.session/keychain.json";
 static NSString * const kRelCmd     = @"Documents/.session/cmd.json";
 static NSString * const kRelCmdResult = @"Documents/.session/cmd.result.json";
@@ -189,29 +192,80 @@ static NSDictionary *readPlistFile(NSString *path, NSString **diag) {
     return [o isKindOfClass:[NSDictionary class]] ? o : nil;
 }
 
+// 递归在 plist 结构里找形似手机号的值（兼容 +86 / 86 前缀和带分隔符的写法）。
+static NSString *phoneFromObject(id o, int depth) {
+    if (!o || depth > 4) return nil;
+    if ([o isKindOfClass:NSString.class] || [o isKindOfClass:NSNumber.class]) {
+        NSString *t = [o description];
+        if ([t hasPrefix:@"+86"]) t = [t substringFromIndex:3];
+        else if ([t hasPrefix:@"86"] && t.length >= 13) t = [t substringFromIndex:2];
+        NSString *digits = [[t componentsSeparatedByCharactersInSet:
+                             [NSCharacterSet decimalDigitCharacterSet].invertedSet]
+                            componentsJoinedByString:@""];
+        return looksLikePhone(digits) ? digits : nil;
+    }
+    if ([o isKindOfClass:NSDictionary.class]) {
+        for (id k in o) {
+            NSString *r = phoneFromObject([o objectForKey:k], depth + 1);
+            if (r) return r;
+        }
+    } else if ([o isKindOfClass:NSArray.class]) {
+        for (id v in o) {
+            NSString *r = phoneFromObject(v, depth + 1);
+            if (r) return r;
+        }
+    }
+    return nil;
+}
+
 static NSDictionary *readAccount(NSString *dir) {
     NSMutableDictionary *info = [@{
         @"account": @"", @"masked": @"", @"loggedIn": @NO,
     } mutableCopy];
     if (!dir) return info;
-    NSString *prefs = [dir stringByAppendingPathComponent:
-                       [NSString stringWithFormat:@"Library/Preferences/%@.plist", kBundleId]];
-    NSString *prefsDiag = @"";
-    NSDictionary *pl = readPlistFile(prefs, &prefsDiag);
+
+    // 账号不再假定只存在某一个 key 里：Preferences 下所有 plist 全扫一遍，
+    // 任何形似手机号的值都认（不同登录方式/版本存放位置不一样，第二个号就是这么丢的）。
+    NSString *prefsDir = [dir stringByAppendingPathComponent:@"Library/Preferences"];
+    NSString *ls = sh_out([NSString stringWithFormat:@"ls -1 '%@' 2>/dev/null", prefsDir]);
+    NSArray *names = [ls componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]];
+    NSMutableArray *scanned = [NSMutableArray array];
+
+    // 已知 key 先看，命中率最高也最快。
+    NSDictionary *main = readPlistFile([prefsDir stringByAppendingPathComponent:
+                                        [NSString stringWithFormat:@"%@.plist", kBundleId]], NULL);
     for (NSString *k in @[@"UserPhone", @"kHNCaiYunUserPhone", @"theUserAccountID", @"ASSDKUserIdKeyString"]) {
-        NSString *v = [pl[k] description];
+        NSString *v = [main[k] description];
         if (looksLikePhone(v)) { info[@"account"] = v; break; }
     }
+
+    if (![info[@"account"] length]) {
+        for (NSString *n in names) {
+            if (!n.length || ![n hasSuffix:@".plist"]) continue;
+            NSDictionary *pl = readPlistFile([prefsDir stringByAppendingPathComponent:n], NULL);
+            if (!pl) continue;
+            [scanned addObject:n];
+            NSString *hit = phoneFromObject(pl, 0);
+            if (hit) { info[@"account"] = hit; break; }
+        }
+    }
+
     NSString *ui = [dir stringByAppendingPathComponent:@"Documents/userInfo.a"];
-    NSString *uiDiag = @"";
-    NSDictionary *u = readPlistFile(ui, &uiDiag);
+    NSDictionary *u = readPlistFile(ui, NULL);
     if (u) {
         info[@"masked"] = [u[@"username"] description] ?: @"";
         info[@"loggedIn"] = @([u[@"isLogin"] boolValue]);
     }
-    helper_log([NSString stringWithFormat:@"readAccount prefs=%@[%@] ui=%@[%@] acct=%@ masked=%@",
-                pl ? @"ok" : @"nil", prefsDiag, u ? @"ok" : @"nil", uiDiag,
-                info[@"account"] ?: @"", info[@"masked"] ?: @""]);
+    if (![info[@"masked"] length] && [info[@"account"] length]) {
+        NSString *p = info[@"account"];
+        info[@"masked"] = [NSString stringWithFormat:@"%@****%@",
+                           [p substringToIndex:3], [p substringFromIndex:p.length - 4]];
+    }
+    if ([info[@"account"] length]) info[@"loggedIn"] = @YES;
+
+    helper_log([NSString stringWithFormat:@"readAccount phone=%@ masked=%@ plists=%lu scanned=%@",
+                info[@"account"] ?: @"", info[@"masked"] ?: @"",
+                (unsigned long)names.count, [scanned componentsJoinedByString:@","]]);
     return info;
 }
 
@@ -739,15 +793,23 @@ static BOOL appRunning(void) {
 
 #pragma mark - 快照操作
 
+// 清空目标容器里会被快照接管的内容（一次 fork 干完，避免十几次进程创建）。
 static void wipeContainer(NSString *dir) {
-    NSArray *paths = [INCLUDE() arrayByAddingObjectsFromArray:WIPE_EXTRA()];
-    for (NSString *rel in paths) {
-        sh([NSString stringWithFormat:@"rm -rf '%@/%@'", dir, rel]);
+    NSMutableArray *rm = [NSMutableArray array];
+    for (NSString *rel in [INCLUDE() arrayByAddingObjectsFromArray:WIPE_EXTRA()]) {
+        [rm addObject:[NSString stringWithFormat:@" rm -rf '%@/%@';", dir, rel]];
     }
+    NSMutableArray *mk = [NSMutableArray array];
     for (NSString *rel in INCLUDE()) {
-        sh([NSString stringWithFormat:@"mkdir -p '%@/%@'", dir, rel]);
+        [mk addObject:[NSString stringWithFormat:@" mkdir -p '%@/%@';", dir, rel]];
     }
+    sh([NSString stringWithFormat:@"%@%@", [rm componentsJoinedByString:@""], [mk componentsJoinedByString:@""]]);
     sh([NSString stringWithFormat:@"chown -R %d:%d '%@'", kMobileUid, kMobileGid, dir]);
+}
+
+// 偏好文件被换掉后必须让 cfprefsd 丢掉内存缓存，否则它会用旧值回写、App 也读到旧账号。
+static void flushPrefs(void) {
+    sh(@"killall -9 cfprefsd 2>/dev/null");
 }
 
 static NSString *timestampName(void) {
@@ -767,10 +829,9 @@ static NSDictionary *cmdBackup(NSString *name) {
     STAGE(@"read account");
     if (!name.length) name = timestampName();
     if (name.length > 40) return @{@"ok": @NO, @"msg": @"备份名过长"};
-    NSCharacterSet *okSet = [NSCharacterSet characterSetWithCharactersInString:
-        @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"];
-    if ([name rangeOfCharacterFromSet:okSet.invertedSet].location != NSNotFound) {
-        return @{@"ok": @NO, @"msg": @"备份名只能用字母/数字/_/-"};
+    // 名字只挡路径分隔符，允许中文，方便按号/按环境命名。
+    if ([name rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"/:\\"]].location != NSNotFound) {
+        return @{@"ok": @NO, @"msg": @"备份名不能包含 / \\ :"};
     }
 
     // 先补齐/固定画像（已有值保留），随容器一起打包；钥匙串由注入层在进程内导出。
@@ -785,6 +846,10 @@ static NSDictionary *cmdBackup(NSString *name) {
         helper_log(@"backup keychain export skipped (app not running)");
     }
     STAGE(@"keychain export");
+
+    // 打包前先让目标进程停下并刷掉偏好缓存，避免抓到写一半的 plist（不拉起、不跳转）。
+    if (appRunning()) { killApp(); flushPrefs(); }
+    STAGE(@"pre-flush");
     NSString *staging = [kStagingDir stringByAppendingPathComponent:name];
     NSString *pdir = [kProfileDir stringByAppendingPathComponent:name];
     sh([NSString stringWithFormat:@"rm -rf '%@' && mkdir -p '%@'", staging, staging]);
@@ -871,6 +936,8 @@ static NSDictionary *cmdRestore(NSString *name) {
     // 只是让目标进程停下，避免它把内存数据回写覆盖刚解开的容器；全程不拉起、不跳转。
     killApp();
     STAGE(@"kill app");
+    flushPrefs();
+    STAGE(@"flush prefs");
     wipeContainer(dir);
     STAGE(@"wipe container");
 
@@ -895,6 +962,9 @@ static NSDictionary *cmdRestore(NSString *name) {
 
     sh([NSString stringWithFormat:@"chown -R %d:%d '%@'", kMobileUid, kMobileGid, dir]);
     STAGE(@"chown");
+    // 解包后的偏好必须覆盖 cfprefsd 里的旧缓存，否则可能被旧值回写。
+    flushPrefs();
+    STAGE(@"flush prefs");
     NSDictionary *profile = prof[@"profile"];
     if ([profile isKindOfClass:[NSDictionary class]]) writeProfileJSON(dir, profile);
 
@@ -942,27 +1012,54 @@ static NSDictionary *cmdDelete(NSString *name) {
     return @{@"ok": @YES, @"msg": @"已删除备份"};
 }
 
+static NSString *nextEnvName(NSDictionary *reg) {
+    for (int n = 1; n < 1000; n++) {
+        NSString *cand = [NSString stringWithFormat:@"新环境-%d", n];
+        BOOL exists = NO;
+        for (NSDictionary *p in reg[@"profiles"]) {
+            if ([p[@"name"] isEqualToString:cand]) { exists = YES; break; }
+        }
+        if (!exists) return cand;
+    }
+    return timestampName();
+}
+
 static NSDictionary *cmdReset(void) {
     NSString *dir = resolveDataDir();
     if (!dir) return @{@"ok": @NO, @"msg": @"未找到目标容器"};
-    NSString *backedUp = @"";
-    // 隐私清理：先把当前环境留底成一条环境包（进备份记录，可随时切回），再清空当前环境。
-    NSDictionary *b = cmdBackup(@"");
+
+    // 1) 先把「现在这个环境」写回它自己的包：这一步会把最新登录信息一起存进去，
+    //    所以登录之后再清理，旧包就是更新过的，而不是重新生成一个。
+    NSDictionary *reg = loadRegistry();
+    NSString *cur = reg[@"active"] ?: @"";
+    NSString *savedName = @"";
+    NSDictionary *b = cmdBackup(cur);
     if ([b[@"ok"] boolValue]) {
-        backedUp = b[@"profile"][@"name"] ?: @"";
+        savedName = b[@"profile"][@"name"] ?: @"";
     } else {
-        helper_log([NSString stringWithFormat:@"reset 留底备份失败: %@", b[@"msg"] ?: @""]);
+        helper_log([NSString stringWithFormat:@"reset 更新当前环境包失败: %@", b[@"msg"] ?: @""]);
     }
-    // 清理同样只停不拉：结束进程后直接清容器，不打开、不跳转目标应用。
+
+    // 2) 清空当前环境（只停不拉）。
     killApp();
+    flushPrefs();
     wipeContainer(dir);
-    NSMutableDictionary *reg = loadRegistry();
-    reg[@"active"] = @"";
-    saveRegistry(reg);
-    NSString *msg = backedUp.length
-        ? [NSString stringWithFormat:@"已留存备份 %@，当前还原为全新未登录环境", backedUp]
-        : @"已还原为全新未登录环境";
-    return @{@"ok": @YES, @"msg": msg};
+    flushPrefs();
+
+    // 3) 立刻生成一个"新环境"包：全新随机画像 + 空容器，列表里马上就能切回来。
+    sh([NSString stringWithFormat:@"rm -f '%@'", profilePath(dir)]);
+    NSString *newName = nextEnvName(loadRegistry());
+    NSDictionary *nb = cmdBackup(newName);
+    NSString *envName = [nb[@"ok"] boolValue] ? (nb[@"profile"][@"name"] ?: @"") : @"";
+    if (envName.length) {
+        NSMutableDictionary *r2 = loadRegistry();
+        r2[@"active"] = envName;
+        saveRegistry(r2);
+    }
+
+    NSString *msg = [NSString stringWithFormat:@"已更新 %@，当前切到 %@（空环境，可直接登录）",
+                     savedName.length ? savedName : @"当前环境", envName.length ? envName : @"新环境"];
+    return @{@"ok": @YES, @"msg": msg, @"saved": savedName, @"env": envName};
 }
 
 #pragma mark - 命令分发
@@ -1008,13 +1105,25 @@ static NSDictionary *handleCommand(NSDictionary *req) {
         helper_log([NSString stringWithFormat:@"save-settings ok=%d", ok]);
         return @{@"ok": @(ok), @"msg": ok ? @"设置已保存" : @"写入失败"};
     } else if ([cmd isEqualToString:@"backup"]) {
-        return cmdBackup(name);
+        dispatch_semaphore_wait(gWriteLock, DISPATCH_TIME_FOREVER);
+        NSDictionary *r = cmdBackup(name);
+        dispatch_semaphore_signal(gWriteLock);
+        return r;
     } else if ([cmd isEqualToString:@"restore"]) {
-        return cmdRestore(name);
+        dispatch_semaphore_wait(gWriteLock, DISPATCH_TIME_FOREVER);
+        NSDictionary *r = cmdRestore(name);
+        dispatch_semaphore_signal(gWriteLock);
+        return r;
     } else if ([cmd isEqualToString:@"delete"]) {
-        return cmdDelete(name);
+        dispatch_semaphore_wait(gWriteLock, DISPATCH_TIME_FOREVER);
+        NSDictionary *r = cmdDelete(name);
+        dispatch_semaphore_signal(gWriteLock);
+        return r;
     } else if ([cmd isEqualToString:@"reset"]) {
-        return cmdReset();
+        dispatch_semaphore_wait(gWriteLock, DISPATCH_TIME_FOREVER);
+        NSDictionary *r = cmdReset();
+        dispatch_semaphore_signal(gWriteLock);
+        return r;
     } else if ([cmd isEqualToString:@"kill"]) {
         killApp(); return @{@"ok": @YES, @"msg": @"已结束目标应用"};
     }
@@ -1076,11 +1185,15 @@ static int listenUnix(void) {
 static void startServer(void) {
     int fd = listenUnix();
     if (fd < 0) return;
+    dispatch_queue_t q = dispatch_queue_create("switcher.conn", DISPATCH_QUEUE_CONCURRENT);
     for (;;) {
         int c = accept(fd, NULL, NULL);
         if (c < 0) continue;
-        handleConn(c);
-        close(c);
+        // 每个连接独立跑：备份/还原再慢，列表和状态查询也能立刻回来，不会排队卡住界面。
+        dispatch_async(q, ^{
+            handleConn(c);
+            close(c);
+        });
     }
 }
 
@@ -1111,6 +1224,7 @@ static void runSelfTest(void) {
 int main(int argc, char *argv[]) {
     @autoreleasepool {
         setenv("PATH", "/var/jb/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin", 1);
+        gWriteLock = dispatch_semaphore_create(1);
         sh([NSString stringWithFormat:@"mkdir -p '%@' '%@' '%@'", kSwitchRoot, kProfileDir, kStagingDir]);
         sh([NSString stringWithFormat:@"chown -R %d:%d '%@'", kMobileUid, kMobileGid, kSwitchRoot]);
         if (argc > 1 && strcmp(argv[1], "--selftest") == 0) {
