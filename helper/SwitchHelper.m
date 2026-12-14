@@ -19,6 +19,18 @@
 
 static NSString * const kBundleId   = @"cn.10086.app";
 static NSString * const kExecName   = @"ChinaMobile";
+static NSDictionary *loadSettings(void);
+// 目标应用：设置里选谁就操作谁；没选时保持默认（中国移动）。
+static NSString *targetBundle(void) {
+    NSDictionary *st = loadSettings();
+    NSString *b = [st[@"target"] isKindOfClass:NSDictionary.class] ? st[@"target"][@"bundle"] : nil;
+    return b.length ? b : kBundleId;
+}
+static NSString *targetExec(void) {
+    NSDictionary *st = loadSettings();
+    NSString *e = [st[@"target"] isKindOfClass:NSDictionary.class] ? st[@"target"][@"exec"] : nil;
+    return e.length ? e : kExecName;
+}
 static void helper_log(NSString *msg);
 static BOOL appRunning(void);
 static NSString * const kSwitchRoot = @"/var/mobile/Switcher";
@@ -117,7 +129,7 @@ static NSString *resolveDataDir(void) {
     NSString *base = @"/var/mobile/Containers/Data/Application";
     NSString *out = sh_out([NSString stringWithFormat:
         @"/var/jb/usr/bin/grep -l '%@' %@/*/.com.apple.mobile_container_manager.metadata.plist 2>/dev/null",
-        kBundleId, base]);
+        targetBundle(), base]);
     for (NSString *line in [out componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
         NSString *t = [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (t.length) return [t stringByDeletingLastPathComponent];
@@ -238,7 +250,7 @@ static NSDictionary *readAccount(NSString *dir) {
 
     // 已知 key 先看，命中率最高也最快。
     NSDictionary *main = readPlistFile([prefsDir stringByAppendingPathComponent:
-                                        [NSString stringWithFormat:@"%@.plist", kBundleId]], NULL);
+                                        [NSString stringWithFormat:@"%@.plist", targetBundle()]], NULL);
     for (NSString *k in @[@"UserPhone", @"kHNCaiYunUserPhone", @"theUserAccountID", @"ASSDKUserIdKeyString"]) {
         NSString *v = [main[k] description];
         if (looksLikePhone(v)) { info[@"account"] = v; break; }
@@ -807,6 +819,59 @@ static BOOL deviceSupports5G(NSString *pt) {
 }
 
 // 补齐画像缺失字段；已有值保留不覆盖。
+#pragma mark - 机型硬规格（CPU / GPU / 电池 / 摄像头 / 认证方式）
+
+// 参数池只有机型名和屏幕信息，CPU/GPU/电池这些按产品类型分段给真实规格，
+// 保证“机型 ↔ 参数”自洽（A11 的机器不会报 A15、iPhone 8 不会报 Face ID）。
+static NSDictionary *specForDevice(NSDictionary *dev) {
+    NSString *pt = dev[@"productType"] ?: @"";
+    NSString *model = dev[@"model"] ?: @"";
+    NSString *cpu = @"A13 Bionic";
+    NSNumber *cores = @6, *freq = @2.66, *gpuCores = @4;
+    NSString *gpu = @"A13 GPU";
+    NSString *front = @"1200万像素";
+    NSString *video = @"4K@60fps";
+    BOOL faceID = YES;
+
+    if ([pt hasPrefix:@"iPhone10,"]) {
+        cpu = @"A11 Bionic"; freq = @2.39; gpu = @"A11 GPU"; gpuCores = @3; front = @"700万像素";
+        if (![pt isEqualToString:@"iPhone10,3"] && ![pt isEqualToString:@"iPhone10,6"]) faceID = NO;
+    } else if ([pt hasPrefix:@"iPhone11,"]) {
+        cpu = @"A12 Bionic"; freq = @2.49; gpu = @"A12 GPU";
+        if ([pt isEqualToString:@"iPhone11,8"]) front = @"700万像素";
+    } else if ([pt hasPrefix:@"iPhone12,"]) {
+        cpu = @"A13 Bionic"; freq = @2.66; gpu = @"A13 GPU";
+        if ([pt isEqualToString:@"iPhone12,8"]) faceID = NO;
+    } else if ([pt hasPrefix:@"iPhone13,"]) {
+        cpu = @"A14 Bionic"; freq = @3.10; gpu = @"A14 GPU";
+    } else if ([pt hasPrefix:@"iPhone14,"]) {
+        cpu = @"A15 Bionic"; freq = @3.23; gpu = @"A15 GPU"; gpuCores = @5;
+    } else if ([pt hasPrefix:@"iPhone15,"]) {
+        cpu = @"A16 Bionic"; freq = @3.46; gpu = @"A16 GPU"; gpuCores = @5;
+        if ([pt isEqualToString:@"iPhone15,3"] || [pt isEqualToString:@"iPhone15,4"]) {
+            cpu = @"A17 Pro"; gpu = @"A17 Pro GPU"; gpuCores = @6; freq = @3.78;
+        }
+    } else if ([pt hasPrefix:@"iPhone16,"] || [pt hasPrefix:@"iPhone17,"]) {
+        cpu = @"A18"; freq = @4.04; gpu = @"A18 GPU"; gpuCores = @5;
+    }
+
+    NSDictionary *mahTable = @{
+        @"iPhone 8": @1821, @"iPhone 8 Plus": @2691, @"iPhone X": @2716,
+        @"iPhone XS": @2658, @"iPhone XS Max": @3174, @"iPhone XR": @2942,
+        @"iPhone 11": @3110, @"iPhone 11 Pro": @3046, @"iPhone 11 Pro Max": @3969,
+        @"iPhone SE (2nd generation)": @1821, @"iPhone SE (3rd generation)": @2018,
+        @"iPhone 12 mini": @2227, @"iPhone 12": @2815, @"iPhone 12 Pro": @2815, @"iPhone 12 Pro Max": @3687,
+        @"iPhone 13 mini": @2406, @"iPhone 13": @3227, @"iPhone 13 Pro": @3095, @"iPhone 13 Pro Max": @4352,
+        @"iPhone 14": @3279, @"iPhone 14 Plus": @4325, @"iPhone 14 Pro": @3200, @"iPhone 14 Pro Max": @4323,
+        @"iPhone 15": @3349, @"iPhone 15 Plus": @4383, @"iPhone 15 Pro": @3274, @"iPhone 15 Pro Max": @4441,
+        @"iPhone 16": @3561, @"iPhone 16 Plus": @4674, @"iPhone 16 Pro": @3582, @"iPhone 16 Pro Max": @4685,
+    };
+    NSNumber *mah = mahTable[model] ?: @3110;
+
+    return @{@"cpu": cpu, @"cores": cores, @"freq": freq, @"gpu": gpu, @"gpuCores": gpuCores,
+             @"mah": mah, @"faceID": @(faceID), @"front": front, @"video": video};
+}
+
 static NSDictionary *ensureProfile(NSString *dir, NSString *account) {
     NSMutableDictionary *prof = [readProfileJSON(dir) mutableCopy] ?: [NSMutableDictionary dictionary];
     // 校正旧遗留：数值字段若被存成字符串，清空后由下方 fill 以 NSNumber 重写。
@@ -902,7 +967,54 @@ static NSDictionary *ensureProfile(NSString *dir, NSString *account) {
     fill(@"diskGB", disk[prnd_n((uint32_t)disk.count)]);
     fill(@"batteryLevel", [NSNumber numberWithDouble:0.25 + (prnd() % 700) / 1000.0]);
     fill(@"brightness", [NSNumber numberWithDouble:0.20 + (prnd() % 700) / 1000.0]);
-    fill(@"uptime", [NSNumber numberWithUnsignedInteger:86400 + prnd_n(7776000 - 86400)]);
+    unsigned int up = 86400 + prnd_n(7776000 - 86400);
+    unsigned long long nowTs = (unsigned long long)[[NSDate date] timeIntervalSince1970];
+    NSDictionary *spec = specForDevice(dev);
+    NSArray *colors = @[@"黑色", @"白色", @"金色", @"银色", @"深空灰色", @"午夜色", @"星光色", @"蓝色", @"紫色", @"红色", @"钛金属色"];
+
+    fill(@"uptime", @(up));
+    fill(@"bootTime", @(nowTs - up));
+    fill(@"cpuModel", spec[@"cpu"]);
+    fill(@"cpuCores", spec[@"cores"]);
+    fill(@"cpuFreq", spec[@"freq"]);
+    fill(@"gpuModel", spec[@"gpu"]);
+    fill(@"gpuCores", spec[@"gpuCores"]);
+    fill(@"batteryCapacity", spec[@"mah"]);
+    fill(@"batteryState", @"unplugged");
+    fill(@"charging", @NO);
+    fill(@"certMethod", [spec[@"faceID"] boolValue] ? @"Face ID" : @"Touch ID");
+    fill(@"cameraRear", @"1200万像素");
+    fill(@"cameraFront", spec[@"front"]);
+    fill(@"videoRecording", spec[@"video"]);
+    fill(@"deviceColor", colors[prnd_n((uint32_t)colors.count)]);
+    fill(@"volume", [NSNumber numberWithDouble:0.20 + (prnd() % 600) / 1000.0]);
+    fill(@"deviceToken", [[p_randHex(32) uppercaseString] copy]);
+    fill(@"keychainId", p_randUUID());
+    fill(@"sandboxId", p_randUUID());
+    fill(@"wyCaid", p_randHex(16));
+    fill(@"caidDisk", @(prnd_n(999999)));
+    fill(@"caidMem", @(prnd_n(999999)));
+    fill(@"caidBoot", @(nowTs - prnd_n(86400)));
+    fill(@"caidInit", @(nowTs - up - prnd_n(2592000)));
+    fill(@"caidSysFile", @(nowTs - prnd_n(604800)));
+    fill(@"wifiRSSI", @(-(35 + prnd_n(40))));
+    fill(@"cellRSSI", @(-(60 + prnd_n(45))));
+    fill(@"wifiBars", @(2 + prnd_n(3)));
+    fill(@"wifiPercent", @(30 + prnd_n(60)));
+    fill(@"cellBars", @(2 + prnd_n(3)));
+    fill(@"cellPercent", @(35 + prnd_n(60)));
+    fill(@"simCount", @1);
+    fill(@"simMode", @"single");
+    fill(@"simDisplay", @"单卡");
+    fill(@"simSlot", @(1 + prnd_n(2)));
+    fill(@"networkType", radioOk[prnd_n((uint32_t)radioOk.count)]);
+    fill(@"routerAddress", prof[@"bssid"] ?: p_randMac());
+    NSString *ver = prof[@"productVersion"] ?: @"";
+    NSString *verU = [ver stringByReplacingOccurrencesOfString:@"." withString:@"_"];
+    fill(@"browserUA", [NSString stringWithFormat:
+        @"Mozilla/5.0 (iPhone; CPU iPhone OS %@ like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+        verU]);
+    fill(@"carrierDisplayName", car[@"carrier"]);
     fill(@"latitude", city[@"lat"]);
     fill(@"longitude", city[@"lon"]);
     fill(@"locationName", city[@"name"]);
@@ -961,17 +1073,17 @@ static NSDictionary *helper_dispatch(NSString *dir, NSString *action) {
 }
 
 static void killApp(void) {
-    sh([NSString stringWithFormat:@"killall %@ 2>/dev/null", kExecName]);
+    sh([NSString stringWithFormat:@"killall %@ 2>/dev/null", targetExec()]);
     for (int i = 0; i < 6; i++) {
         usleep(500 * 1000);
-        NSString *ps = sh_out([NSString stringWithFormat:@"ps -e -o comm= 2>/dev/null | grep -x '%@'", kExecName]);
+        NSString *ps = sh_out([NSString stringWithFormat:@"ps -e -o comm= 2>/dev/null | grep -x '%@'", targetExec()]);
         if (ps.length == 0) return;
     }
 }
 
 // 只读探测：目标 App 此刻是否在运行。助手绝不主动拉起它，只在自己的容器/文件上作业。
 static BOOL appRunning(void) {
-    NSString *ps = sh_out([NSString stringWithFormat:@"ps -e -o comm= 2>/dev/null | grep -x '%@'", kExecName]);
+    NSString *ps = sh_out([NSString stringWithFormat:@"ps -e -o comm= 2>/dev/null | grep -x '%@'", targetExec()]);
     return ps.length > 0;
 }
 
@@ -1352,6 +1464,53 @@ static NSDictionary *sysSnapshot(NSDictionary *profile) {
              @"location": profile[@"locationName"] ?: @""};
 }
 
+#pragma mark - 已安装应用（目标应用选择）
+
+// 只读用户 App；图标原样 base64 传一次，壳里直接显示。
+static NSDictionary *readAppAt(NSString *appPath) {
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
+                          [appPath stringByAppendingPathComponent:@"Info.plist"]];
+    if (!info) return nil;
+    NSString *bid = info[@"CFBundleIdentifier"];
+    if (!bid.length) return nil;
+    NSString *name = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"] ?: bid;
+    id icons = info[@"CFBundleIcons"][@"CFBundlePrimaryIcon"][@"CFBundleIconFiles"];
+    if (![icons isKindOfClass:NSArray.class] || ![icons count]) icons = info[@"CFBundleIconFiles"];
+    NSString *iconB64 = @"";
+    NSString *baseName = [icons isKindOfClass:NSArray.class] ? [icons lastObject] : nil;
+    if (baseName.length) {
+        for (NSString *suffix in @[@"@3x.png", @"@2x.png", @".png"]) {
+            NSData *d = [NSData dataWithContentsOfFile:
+                         [appPath stringByAppendingPathComponent:[baseName stringByAppendingString:suffix]]];
+            if (d.length) { iconB64 = [d base64EncodedStringWithOptions:0]; break; }
+        }
+    }
+    return @{@"bundle": bid, @"name": name,
+             @"version": info[@"CFBundleShortVersionString"] ?: @"",
+             @"exec": info[@"CFBundleExecutable"] ?: @"",
+             @"path": appPath, @"icon": iconB64};
+}
+
+static NSArray *userApps(void) {
+    NSMutableArray *out = [NSMutableArray array];
+    NSString *root = @"/var/containers/Bundle/Application";
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *uuid in [fm contentsOfDirectoryAtPath:root error:nil]) {
+        NSString *dir = [root stringByAppendingPathComponent:uuid];
+        for (NSString *item in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+            if (![item hasSuffix:@".app"]) continue;
+            NSDictionary *app = readAppAt([dir stringByAppendingPathComponent:item]);
+            if (!app) continue;
+            if ([app[@"bundle"] isEqualToString:@"com.kun.switchpad"]) continue;
+            [out addObject:app];
+        }
+    }
+    [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"name"] localizedCompare:b[@"name"]];
+    }];
+    return out;
+}
+
 #pragma mark - 命令分发
 
 static NSDictionary *handleCommand(NSDictionary *req) {
@@ -1381,6 +1540,8 @@ static NSDictionary *handleCommand(NSDictionary *req) {
         NSMutableDictionary *resp = [@{@"ok": @YES, @"account": acc} mutableCopy];
         if (profile.count) resp[@"profile"] = profile;
         resp[@"sys"] = sysSnapshot(profile ?: @{});
+        NSDictionary *stg = loadSettings();
+        if ([stg[@"target"] isKindOfClass:NSDictionary.class]) resp[@"target"] = stg[@"target"];
         resp[@"active"] = act;
         return [resp copy];
     } else if ([cmd isEqualToString:@"list"]) {
@@ -1406,10 +1567,27 @@ static NSDictionary *handleCommand(NSDictionary *req) {
     } else if ([cmd isEqualToString:@"save-settings"]) {
         id s = req[@"settings"];
         if (![s isKindOfClass:NSDictionary.class]) return @{@"ok": @NO, @"msg": @"settings 不是字典"};
-        NSData *sd = [NSJSONSerialization dataWithJSONObject:s options:0 error:nil];
+        // 合并而不是覆盖：目标应用等壳没参与编辑的键要保住。
+        NSMutableDictionary *merged = [loadSettings() mutableCopy] ?: [NSMutableDictionary dictionary];
+        [merged addEntriesFromDictionary:(NSDictionary *)s];
+        NSData *sd = [NSJSONSerialization dataWithJSONObject:merged options:0 error:nil];
         BOOL ok = sd && [sd writeToFile:kSettingsFile atomically:YES];
         helper_log([NSString stringWithFormat:@"save-settings ok=%d", ok]);
         return @{@"ok": @(ok), @"msg": ok ? @"设置已保存" : @"写入失败"};
+    } else if ([cmd isEqualToString:@"apps"]) {
+        NSDictionary *st = loadSettings();
+        return @{@"ok": @YES, @"apps": userApps(), @"target": st[@"target"] ?: @{}};
+    } else if ([cmd isEqualToString:@"set-target"]) {
+        NSString *b = req[@"bundle"] ?: @"";
+        if (!b.length) return @{@"ok": @NO, @"msg": @"缺少 bundle"};
+        NSMutableDictionary *st = [loadSettings() mutableCopy] ?: [NSMutableDictionary dictionary];
+        st[@"target"] = @{@"bundle": b, @"exec": req[@"exec"] ?: @"",
+                          @"name": req[@"name"] ?: b, @"version": req[@"version"] ?: @""};
+        NSData *sd = [NSJSONSerialization dataWithJSONObject:st options:0 error:nil];
+        BOOL ok = sd && [sd writeToFile:kSettingsFile atomically:YES];
+        helper_log([NSString stringWithFormat:@"set-target %@ ok=%d", b, ok]);
+        return @{@"ok": @(ok), @"msg": ok ? [NSString stringWithFormat:@"目标应用：%@", req[@"name"] ?: b]
+                                          : @"写入失败", @"target": st[@"target"]};
     } else if ([cmd isEqualToString:@"backup"]) {
         dispatch_semaphore_wait(gWriteLock, DISPATCH_TIME_FOREVER);
         NSDictionary *r = cmdBackup(name);

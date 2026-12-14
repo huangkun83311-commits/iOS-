@@ -5,15 +5,31 @@
   <key>CFBundleIdentifier</key>
   <string>com.kun.switchpad</string>
   <key>CFBundleName</key>
-  <string>SwitchPad</string>
+  <string>AKUN备份</string>
   <key>CFBundleDisplayName</key>
-  <string>SwitchPad</string>
+  <string>AKUN备份</string>
   <key>CFBundleExecutable</key>
   <string>SwitchPad</string>
   <key>CFBundleVersion</key>
   <string>1.0.0</string>
   <key>CFBundleShortVersionString</key>
   <string>1.0.0</string>
+  <key>CFBundleIconFiles</key>
+  <array>
+    <string>AppIcon60x60</string>
+  </array>
+  <key>CFBundleIcons</key>
+  <dict>
+    <key>CFBundlePrimaryIcon</key>
+    <dict>
+      <key>CFBundleIconFiles</key>
+      <array>
+        <string>AppIcon60x60</string>
+      </array>
+      <key>CFBundleIconName</key>
+      <string>AppIcon</string>
+    </dict>
+  </dict>
   <key>LSRequiresIPhoneOS</key>
   <true/>
   <key>UIDeviceFamily</key>
@@ -29,5 +45,10 @@
   <string>UIStatusBarStyleDefault</string>
   <key>UILaunchScreen</key>
   <dict/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoads</key>
+    <true/>
+  </dict>
 </dict>
 </plist>

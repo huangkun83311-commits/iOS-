@@ -16,6 +16,7 @@ static void ss_log(NSString *line);
 static NSUInteger countSub(UIView *v);
 
 @class SettingsVC;
+@class AppsVC;
 
 @interface SettingsVC : UITableViewController
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *groups;
@@ -143,6 +144,7 @@ static NSString *fmtSize(unsigned long long b) {
 @property (nonatomic, assign) BOOL sortLatest;
 @property (nonatomic, copy) NSString *keyword;
 @property (nonatomic, strong) NSDictionary *sysInfo;
+@property (nonatomic, strong) NSDictionary *targetInfo;
 @property (nonatomic, strong) NSDictionary *profile;
 @property (nonatomic, strong) UIButton *tabHome, *tabBackup;
 @end
@@ -170,7 +172,9 @@ static NSString *fmtSize(unsigned long long b) {
            NSStringFromCGRect(self.view.bounds),
            (unsigned long)countSub(self.view), masked,
            (unsigned long)self.backups.count]);
-    [self autoOpenSettingsIfRequested];
+    // 启动一律落在主界面：早前调试用的“自动进设置页”标记也一并清掉。
+    NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    [[NSFileManager defaultManager] removeItemAtPath:[doc stringByAppendingPathComponent:@"open_settings"] error:nil];
     [self autoRunIfRequested];
 }
 
@@ -197,17 +201,6 @@ static NSString *fmtSize(unsigned long long b) {
 }
 
 // 调试用：Documents/open_settings 存在时，启动后自动进设置页（便于 SSH 远程验证界面）。
-- (void)autoOpenSettingsIfRequested {
-    NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
-    NSString *flag = [doc stringByAppendingPathComponent:@"open_settings"];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    if (![fm fileExistsAtPath:flag]) return;
-    [fm removeItemAtPath:flag error:nil];
-    ss_log(@"autoOpenSettings triggered");
-    [self openSettings];
-}
-
-- (void)buildLayout {
     self.scroll = [[UIScrollView alloc] init];
     self.scroll.translatesAutoresizingMaskIntoConstraints = NO;
     self.scroll.showsVerticalScrollIndicator = YES;
@@ -264,26 +257,15 @@ static NSString *fmtSize(unsigned long long b) {
         [stack.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor],
     ]];
 
-    // 标题行
+    // 标题行（不要公告、不要增强模式）
     UIView *head = [[UIView alloc] init];
-    UILabel *title = label(@"云控环境", 22, cText(), UIFontWeightBold);
+    UILabel *title = label(@"AKUN备份", 24, cText(), UIFontWeightBold);
     [head addSubview:title];
-    UIButton *mode = [UIButton buttonWithType:UIButtonTypeSystem];
-    [mode setTitle:@"增强模式 ▾" forState:UIControlStateNormal];
-    [mode setTitleColor:cOrange() forState:UIControlStateNormal];
-    mode.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    mode.layer.borderWidth = 1;
-    mode.layer.borderColor = cOrange().CGColor;
-    mode.layer.cornerRadius = 12;
-    mode.contentEdgeInsets = UIEdgeInsetsMake(5, 12, 5, 12);
-    mode.translatesAutoresizingMaskIntoConstraints = NO;
-    [head addSubview:mode];
     [NSLayoutConstraint activateConstraints:@[
-        [title.topAnchor constraintEqualToAnchor:head.topAnchor constant:6],
+        [title.topAnchor constraintEqualToAnchor:head.topAnchor constant:8],
         [title.leadingAnchor constraintEqualToAnchor:head.leadingAnchor constant:4],
         [title.bottomAnchor constraintEqualToAnchor:head.bottomAnchor constant:-6],
-        [mode.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
-        [mode.trailingAnchor constraintEqualToAnchor:head.trailingAnchor constant:-4],
+        [title.trailingAnchor constraintLessThanOrEqualToAnchor:head.trailingAnchor constant:-4],
     ]];
     [stack addArrangedSubview:head];
 
@@ -422,6 +404,8 @@ static NSString *fmtSize(unsigned long long b) {
         [self.homeTarget.bottomAnchor constraintEqualToAnchor:target.bottomAnchor constant:-16],
     ]];
     [stack addArrangedSubview:target];
+    target.userInteractionEnabled = YES;
+    [target addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openApps)]];
 
     // ⑥ 操作按钮
     UIView *btnRow = [[UIView alloc] init];
@@ -618,6 +602,14 @@ static NSString *fmtSize(unsigned long long b) {
     });
 }
 
+- (void)openApps {
+    AppsVC *vc = [[AppsVC alloc] init];
+    __weak typeof(self) weakSelf = self;
+    vc.onSelect = ^(NSDictionary *a) { [weakSelf refresh]; };
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
 - (void)showPanel:(NSInteger)idx {
     self.homePanel.hidden = (idx != 0);
     self.backupPanel.hidden = (idx != 1);
@@ -654,6 +646,7 @@ static NSString *fmtSize(unsigned long long b) {
             self.account = cur[@"account"] ?: @{};
             self.profile = cur[@"profile"] ?: @{};
             self.sysInfo = cur[@"sys"] ?: @{};
+    self.targetInfo = cur[@"target"] ?: @{};
             self.backups = list[@"profiles"] ?: @[];
             self.activeName = list[@"active"] ?: cur[@"active"] ?: @"";
             [self updateHome];
@@ -771,7 +764,9 @@ static NSString *fmtSize(unsigned long long b) {
     NSString *model = prof[@"productType"] ?: dev.model;
     NSString *osVer = prof[@"productVersion"] ?: dev.systemVersion;
     self.devModel.text = [NSString stringWithFormat:@"%@ · iOS %@", model ?: @"—", osVer ?: @"—"];
-    self.homeTarget.text = @"中国移动 · cn.10086.app · 已就绪";
+    NSString *tName = self.targetInfo[@"name"] ?: @"中国移动";
+    NSString *tBundle = self.targetInfo[@"bundle"] ?: @"cn.10086.app";
+    self.homeTarget.text = [NSString stringWithFormat:@"%@ · %@ · 点击切换", tName, tBundle];
 }
 
 - (void)runCommand:(NSDictionary *)req {
@@ -1120,6 +1115,131 @@ static NSString *fmtSize(unsigned long long b) {
 @end
 
 #pragma mark - AppDelegate
+#pragma mark - 目标应用选择页（单选，点击只切换勾选）
+
+@interface AppsVC : UITableViewController <UITextFieldDelegate>
+@property (nonatomic, strong) NSArray<NSDictionary *> *apps;
+@property (nonatomic, copy) NSString *targetBundle;
+@property (nonatomic, strong) UITextField *search;
+@property (nonatomic, strong) UILabel *countLabel;
+@property (nonatomic, copy) void (^onSelect)(NSDictionary *app);
+@end
+
+@implementation AppsVC
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"选择目标应用";
+    self.view.backgroundColor = cBg();
+    self.tableView.backgroundColor = cBg();
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
+    self.tableView.rowHeight = 64;
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithTitle:@"完成" style:UIBarButtonItemStyleDone
+                                        target:self action:@selector(closeSelf)];
+
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 96)];
+    self.search = [[UITextField alloc] initWithFrame:CGRectMake(14, 8, self.view.bounds.size.width - 28, 38)];
+    self.search.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    self.search.placeholder = @"搜索应用名称或 Bundle ID";
+    self.search.font = [UIFont systemFontOfSize:14];
+    self.search.backgroundColor = [UIColor colorWithWhite:0.93 alpha:1];
+    self.search.layer.cornerRadius = 10;
+    self.search.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 1)];
+    self.search.leftViewMode = UITextFieldViewModeAlways;
+    self.search.clearButtonMode = UITextFieldViewModeWhileEditing;
+    self.search.delegate = self;
+    [self.search addTarget:self action:@selector(searchChanged:) forControlEvents:UIControlEventEditingChanged];
+    [header addSubview:self.search];
+
+    self.countLabel = [[UILabel alloc] initWithFrame:CGRectMake(18, 54, 240, 20)];
+    self.countLabel.font = [UIFont systemFontOfSize:12];
+    self.countLabel.textColor = cSub();
+    [header addSubview:self.countLabel];
+    self.tableView.tableHeaderView = header;
+
+    [self loadApps];
+}
+
+- (void)closeSelf { [self dismissViewControllerAnimated:YES completion:nil]; }
+
+- (void)loadApps {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary *r = helperCall(@{@"cmd": @"apps"});
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![r[@"ok"] boolValue]) { self.countLabel.text = r[@"msg"] ?: @"读取应用列表失败"; return; }
+            self.apps = r[@"apps"] ?: @[];
+            NSDictionary *t = [r[@"target"] isKindOfClass:NSDictionary.class] ? r[@"target"] : nil;
+            self.targetBundle = t[@"bundle"] ?: @"cn.10086.app";
+            [self reloadList];
+        });
+    });
+}
+
+- (NSArray *)visible {
+    NSString *kw = [self.search.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (!kw.length) return self.apps ?: @[];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *a in self.apps) {
+        NSString *n = a[@"name"] ?: @"", *b = a[@"bundle"] ?: @"";
+        if ([n rangeOfString:kw options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [b rangeOfString:kw options:NSCaseInsensitiveSearch].location != NSNotFound) [out addObject:a];
+    }
+    return out;
+}
+
+- (void)reloadList {
+    self.countLabel.text = [NSString stringWithFormat:@"用户应用 %lu 个 · 点击即切换，不拉起 App",
+                            (unsigned long)[self visible].count];
+    [self.tableView reloadData];
+}
+
+- (void)searchChanged:(UITextField *)f { [self reloadList]; }
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 1; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section { return (NSInteger)[self visible].count; }
+
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)section {
+    return [self visible].count ? @"用户应用" : nil;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:@"app"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"app"];
+    NSDictionary *a = [self visible][ip.row];
+    cell.textLabel.text = ((NSString *)a[@"name"]).length ? a[@"name"] : a[@"bundle"];
+    cell.textLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+    NSString *ver = a[@"version"] ?: @"";
+    cell.detailTextLabel.text = ver.length ? [NSString stringWithFormat:@"%@ · %@", a[@"bundle"], ver]
+                                           : (a[@"bundle"] ?: @"");
+    cell.detailTextLabel.font = [UIFont systemFontOfSize:11];
+    cell.detailTextLabel.textColor = cSub();
+    NSData *iconData = [[NSData alloc] initWithBase64EncodedString:a[@"icon"] ?: @""
+                                                          options:NSDataBase64DecodingIgnoreUnknownCharacters];
+    cell.imageView.image = iconData.length ? [UIImage imageWithData:iconData] : nil;
+    cell.imageView.layer.cornerRadius = 10;
+    cell.imageView.clipsToBounds = YES;
+    BOOL sel = [a[@"bundle"] isEqualToString:self.targetBundle];
+    cell.accessoryType = sel ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    cell.tintColor = cBlue();
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    NSDictionary *a = [self visible][ip.row];
+    self.targetBundle = a[@"bundle"] ?: @"";
+    [tv reloadData];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        helperCall(@{@"cmd": @"set-target", @"bundle": a[@"bundle"] ?: @"",
+                     @"exec": a[@"exec"] ?: @"", @"name": a[@"name"] ?: @""});
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.onSelect) self.onSelect(a);
+        });
+    });
+}
+
+@end
 
 @interface AppDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
