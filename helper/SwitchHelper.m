@@ -802,6 +802,15 @@ int main(int argc, char *argv[]) {
             printf("%s\n", js.UTF8String);
             return 0;
         }
+        if (argc > 2 && strcmp(argv[1], "--cmd") == 0) {
+            NSData *reqData = [NSString stringWithUTF8String:argv[2]].dataUsingEncoding(NSUTF8StringEncoding);
+            id req = reqData ? [NSJSONSerialization JSONObjectWithData:reqData options:0 error:nil] : nil;
+            NSDictionary *resp = [req isKindOfClass:[NSDictionary class]]
+                ? handleCommand(req) : @{@"ok": @NO, @"msg": @"请求不是合法 JSON"};
+            NSData *out = [NSJSONSerialization dataWithJSONObject:resp options:NSJSONWritingPrettyPrinted error:nil];
+            printf("%s\n", out.UTF8String ?: "{}");
+            return 0;
+        }
         NSString *dir = resolveDataDir();
         NSDictionary *acc = readAccount(dir);
         ensureProfile(dir, acc[@"account"] ?: @"");
