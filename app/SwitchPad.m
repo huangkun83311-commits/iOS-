@@ -223,7 +223,8 @@ static NSString *prettyName(NSString *name) {
     NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
     NSString *flag = [doc stringByAppendingPathComponent:@"want_shot"];
     if (![[NSFileManager defaultManager] fileExistsAtPath:flag]) return;
-    [[NSFileManager defaultManager] removeItemAtPath:flag error:nil];
+    if (![[NSFileManager defaultManager] removeItemAtPath:flag error:nil])
+        ss_log(@"debugShot 标记删不掉（权限）");
     UIWindow *w = self.view.window;
     if (!w) return;
     CGSize size = w.bounds.size;
@@ -232,9 +233,19 @@ static NSString *prettyName(NSString *name) {
         [w drawViewHierarchyInRect:w.bounds afterScreenUpdates:YES];
     }];
     NSData *png = UIImagePNGRepresentation(img);
-    NSString *out = [doc stringByAppendingPathComponent:@"shot.png"];
-    BOOL ok = png && [png writeToFile:out atomically:YES];
-    ss_log([NSString stringWithFormat:@"debugShot %@ %lu bytes", ok ? @"ok" : @"fail", (unsigned long)png.length]);
+    // 容器 Documents 在 rootless 真机上偶发写不进去，直接落到爱思能看的公共目录
+    NSString *out = @"/var/mobile/Media/AKUNBackup/shot.png";
+    [[NSFileManager defaultManager] createDirectoryAtPath:@"/var/mobile/Media/AKUNBackup"
+                              withIntermediateDirectories:YES attributes:nil error:nil];
+    NSError *err = nil;
+    BOOL ok = png && [png writeToFile:out options:NSDataWritingAtomic error:&err];
+    if (!ok) {
+        out = [doc stringByAppendingPathComponent:@"shot.png"];
+        err = nil;
+        ok = png && [png writeToFile:out options:NSDataWritingAtomic error:&err];
+    }
+    ss_log([NSString stringWithFormat:@"debugShot %@ %lu bytes -> %@ err=%@",
+            ok ? @"ok" : @"fail", (unsigned long)png.length, out, err.localizedDescription ?: @"-"]);
 }
 
 - (void)viewDidAppear:(BOOL)animated {
