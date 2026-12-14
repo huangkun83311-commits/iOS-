@@ -214,6 +214,27 @@ static NSString *prettyName(NSString *name) {
 
 - (void)autoRunTick {
     [self autoRunIfRequested];
+    [self debugShotIfRequested];
+}
+
+// 调试用：SSH 写 Documents/want_shot，2 秒内把当前这一屏存成 Documents/shot.png 并删标记。
+// （设备上没有靠谱的远程截图通道，自渲染最省事，也方便对照设计稿逐像素看。）
+- (void)debugShotIfRequested {
+    NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    NSString *flag = [doc stringByAppendingPathComponent:@"want_shot"];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:flag]) return;
+    [[NSFileManager defaultManager] removeItemAtPath:flag error:nil];
+    UIWindow *w = self.view.window;
+    if (!w) return;
+    CGSize size = w.bounds.size;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [w drawViewHierarchyInRect:w.bounds afterScreenUpdates:YES];
+    }];
+    NSData *png = UIImagePNGRepresentation(img);
+    NSString *out = [doc stringByAppendingPathComponent:@"shot.png"];
+    BOOL ok = png && [png writeToFile:out atomically:YES];
+    ss_log([NSString stringWithFormat:@"debugShot %@ %lu bytes", ok ? @"ok" : @"fail", (unsigned long)png.length]);
 }
 
 - (void)viewDidAppear:(BOOL)animated {
