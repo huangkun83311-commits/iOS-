@@ -13,7 +13,7 @@ include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = SwitchPad
 SwitchPad_FILES = SwitchPad.m
-SwitchPad_FRAMEWORKS = Foundation UIKit
+SwitchPad_FRAMEWORKS = Foundation UIKit UniformTypeIdentifiers
 SwitchPad_CFLAGS = -fobjc-arc
 
 include $(THEOS_MAKE_PATH)/application.mk

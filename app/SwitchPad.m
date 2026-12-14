@@ -9,6 +9,7 @@
 #import <unistd.h>
 #import <string.h>
 #import <dispatch/dispatch.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static NSString * const kSockPath = @"/var/mobile/Switcher/helper.sock";
 
@@ -16,8 +17,19 @@ static void ss_log(NSString *line);
 static NSUInteger countSub(UIView *v);
 
 @class SettingsVC;
-@class AppsVC;
-@class ParamsVC;
+
+@interface ParamsVC : UITableViewController
+@property (nonatomic, strong) NSArray<NSArray *> *sections;
+- (instancetype)initWithProfile:(NSDictionary *)prof sys:(NSDictionary *)sys;
+@end
+
+@interface AppsVC : UITableViewController <UITextFieldDelegate>
+@property (nonatomic, strong) NSArray<NSDictionary *> *apps;
+@property (nonatomic, copy) NSString *targetBundle;
+@property (nonatomic, strong) UITextField *search;
+@property (nonatomic, strong) UILabel *countLabel;
+@property (nonatomic, copy) void (^onSelect)(NSDictionary *app);
+@end
 
 @interface SettingsVC : UITableViewController
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *groups;
@@ -558,8 +570,7 @@ static NSString *fmtSize(unsigned long long b) {
 
 - (void)pickImport {
     UIDocumentPickerViewController *p =
-        [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"public.data", @"public.archive"]
-                                                              inMode:UIDocumentPickerModeImport];
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData]];
     p.delegate = self;
     p.allowsMultipleSelection = NO;
     [self presentViewController:p animated:YES completion:nil];
@@ -939,25 +950,28 @@ static NSString *fmtSize(unsigned long long b) {
     return 72;
 }
 
-- (NSArray<UITableViewRowAction *> *)tableView:(UITableView *)tableView
-                  editActionsForRowAtIndexPath:(NSIndexPath *)indexPath {
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
+trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     NSArray *vis = [self visibleBackups];
     if (indexPath.row >= (NSInteger)vis.count) return nil;
     NSDictionary *p = vis[indexPath.row];
     NSString *name = p[@"name"] ?: @"";
-    UITableViewRowAction *del = [UITableViewRowAction rowActionWithStyle:UITableViewRowActionStyleDestructive
-                                                                  title:@"删除"
-                                                                handler:^(UITableViewRowAction *a, NSIndexPath *ip) {
+    UIContextualAction *del = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
+                                                                     title:@"删除"
+                                                                   handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
         [self runCommand:@{@"cmd": @"delete", @"name": name}];
+        done(YES);
     }];
-    UITableViewRowAction *exp = [UITableViewRowAction rowActionWithStyle:UITableViewRowActionStyleNormal
-                                                                  title:@"导出包"
-                                                                handler:^(UITableViewRowAction *a, NSIndexPath *ip) {
+    UIContextualAction *exp = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+                                                                     title:@"导出包"
+                                                                   handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
         [self runCommand:@{@"cmd": @"export", @"name": name}];
+        done(YES);
     }];
     exp.backgroundColor = cBlue();
-    return @[del, exp];
+    return [UISwipeActionsConfiguration configurationWithActions:@[del, exp]];
 }
+
 
 - (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
     return YES;
@@ -1218,16 +1232,7 @@ static NSString *fmtSize(unsigned long long b) {
 
 @end
 
-#pragma mark - AppDelegate
 #pragma mark - 目标应用选择页（单选，点击只切换勾选）
-
-@interface AppsVC : UITableViewController <UITextFieldDelegate>
-@property (nonatomic, strong) NSArray<NSDictionary *> *apps;
-@property (nonatomic, copy) NSString *targetBundle;
-@property (nonatomic, strong) UITextField *search;
-@property (nonatomic, strong) UILabel *countLabel;
-@property (nonatomic, copy) void (^onSelect)(NSDictionary *app);
-@end
 
 @implementation AppsVC
 
@@ -1344,12 +1349,8 @@ static NSString *fmtSize(unsigned long long b) {
 }
 
 @end
-#pragma mark - 设备参数页（对照 Make 的字段表，一条条显示）
 
-@interface ParamsVC : UITableViewController
-@property (nonatomic, strong) NSArray<NSArray *> *sections;   // @[ @{@"title":.., @"rows":@[@[k,v],..]} ]
-- (instancetype)initWithProfile:(NSDictionary *)prof sys:(NSDictionary *)sys;
-@end
+#pragma mark - 设备参数页（对照 Make 的字段表，一条条显示）
 
 @implementation ParamsVC
 
