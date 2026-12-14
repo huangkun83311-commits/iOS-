@@ -10,3 +10,7 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
+ci*/
+*.deb
+export_test/
+shot_*.png
