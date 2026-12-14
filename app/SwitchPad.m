@@ -203,7 +203,7 @@ static NSString *fmtSize(unsigned long long b) {
     });
 }
 
-// 调试用：Documents/open_settings 存在时，启动后自动进设置页（便于 SSH 远程验证界面）。
+- (void)buildLayout {
     self.scroll = [[UIScrollView alloc] init];
     self.scroll.translatesAutoresizingMaskIntoConstraints = NO;
     self.scroll.showsVerticalScrollIndicator = YES;
