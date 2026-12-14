@@ -133,7 +133,7 @@ static NSString *fmtSize(unsigned long long b) {
 static NSString *prettyName(NSString *name) {
     if (![name isKindOfClass:NSString.class] || !name.length) return @"全新环境";
     NSArray *p = [name componentsSeparatedByString:@"-"];
-    if (p.count >= 5 && p[0].length == 4) {
+    if (p.count >= 5 && [(NSString *)p[0] length] == 4) {
         return [NSString stringWithFormat:@"%@-%@ %@:%@", p[1], p[2], p[3], p[4]];
     }
     return name;
