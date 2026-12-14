@@ -848,7 +848,8 @@ static NSDictionary *specForDevice(NSDictionary *dev) {
         cpu = @"A15 Bionic"; freq = @3.23; gpu = @"A15 GPU"; gpuCores = @5;
     } else if ([pt hasPrefix:@"iPhone15,"]) {
         cpu = @"A16 Bionic"; freq = @3.46; gpu = @"A16 GPU"; gpuCores = @5;
-        if ([pt isEqualToString:@"iPhone15,3"] || [pt isEqualToString:@"iPhone15,4"]) {
+        // 15,2 = 15 Pro、15,3 = 15 Pro Max 才是 A17 Pro；15,4/15,5 是 15 / 15 Plus（A16）
+        if ([pt isEqualToString:@"iPhone15,2"] || [pt isEqualToString:@"iPhone15,3"]) {
             cpu = @"A17 Pro"; gpu = @"A17 Pro GPU"; gpuCores = @6; freq = @3.78;
         }
     } else if ([pt hasPrefix:@"iPhone16,"] || [pt hasPrefix:@"iPhone17,"]) {
@@ -888,9 +889,28 @@ static NSDictionary *ensureProfile(NSString *dir, NSString *account) {
     NSArray *carPool = filterPool(CARRIER_POOL(), settingsList(st, @"carriers"), @"carrier");
     NSArray *cityPool = filterPool(CITY_POOL(), settingsList(st, @"cities"), @"name");
 
-    NSDictionary *dev = devPool[prnd_n((uint32_t)devPool.count)];
-    NSDictionary *car = carPool[prnd_n((uint32_t)carPool.count)];
-    NSDictionary *city = cityPool[prnd_n((uint32_t)cityPool.count)];
+    // 已有画像就按它对齐：机型 / 运营商 / 城市锁死，只补缺字段。
+    // 否则老备份补字段时会拿到“另一台随机机型”的 CPU / 电池，出现 15 Plus 配 A17 Pro 这种自相矛盾。
+    NSDictionary *dev = nil;
+    NSString *havePT = prof[@"productType"];
+    if (havePT.length) {
+        for (NSDictionary *d in devPool) if ([d[@"productType"] isEqualToString:havePT]) { dev = d; break; }
+    }
+    if (!dev) dev = devPool[prnd_n((uint32_t)devPool.count)];
+
+    NSDictionary *car = nil;
+    NSString *haveCar = prof[@"carrier"];
+    if (haveCar.length) {
+        for (NSDictionary *c in carPool) if ([c[@"carrier"] isEqualToString:haveCar]) { car = c; break; }
+    }
+    if (!car) car = carPool[prnd_n((uint32_t)carPool.count)];
+
+    NSDictionary *city = nil;
+    NSString *haveCity = prof[@"locationName"];
+    if (haveCity.length) {
+        for (NSDictionary *c in cityPool) if ([c[@"name"] isEqualToString:haveCity]) { city = c; break; }
+    }
+    if (!city) city = cityPool[prnd_n((uint32_t)cityPool.count)];
     NSArray *ssidPre = SSID_POOL();
 
     // 容量：先按机型真实容量档，再按设置页勾选过滤。
@@ -1261,8 +1281,22 @@ static NSDictionary *cmdRestore(NSString *name) {
     // 解包后的偏好必须覆盖 cfprefsd 里的旧缓存，否则可能被旧值回写。
     flushPrefs();
     STAGE(@"flush prefs");
+    // 画像（机型/序列号/IDFA/CAID…）跟着备份走：先看登记表，再看包里自带的 profile.json。
     NSDictionary *profile = prof[@"profile"];
-    if ([profile isKindOfClass:[NSDictionary class]]) writeProfileJSON(dir, profile);
+    if (![profile isKindOfClass:[NSDictionary class]] || !profile.count) {
+        profile = readProfileJSON(dir);
+    }
+    BOOL profileMissing = !profile.count;
+    if (!profileMissing) {
+        writeProfileJSON(dir, profile);
+        // 老备份字段少（早期版本做的）：按已有型号/运营商/城市补齐缺的项，已有值一律不动。
+        NSDictionary *filled = ensureProfile(dir, readAccount(dir)[@"account"] ?: @"");
+        if (filled.count) profile = filled;
+    } else {
+        // 早些版本的备份没存画像：这里补一套并落盘，至少保证环境内稳定，不能再每次还原都换设备。
+        helper_log([NSString stringWithFormat:@"restore %@ 无画像，派生新参数", name]);
+        profile = ensureProfile(dir, readAccount(dir)[@"account"] ?: @"");
+    }
 
     // 钥匙串只被动处理：进程在跑就当场导回；没跑就留 pending 标记，
     // 等用户自己下次打开 App 时由注入层补导入。助手不拉起、不弹窗、不结束应用。
@@ -1285,7 +1319,8 @@ static NSDictionary *cmdRestore(NSString *name) {
     reg[@"active"] = name;
     saveRegistry(reg);
     NSMutableDictionary *resp = [@{@"ok": @YES,
-        @"msg": [NSString stringWithFormat:@"已还原 %@", name],
+        @"msg": [NSString stringWithFormat:@"已还原 %@%@", name,
+                 profileMissing ? @"（这条备份没存参数，已重新随机一套，建议再备份一次）" : @""],
         @"account": acc} mutableCopy];
     if (profile) resp[@"profile"] = profile;
     helper_log([NSString stringWithFormat:@"restore done total=%.2fs", [[NSDate date] timeIntervalSinceDate:t0]]);
@@ -1652,11 +1687,15 @@ static NSDictionary *cmdImport(NSString *name, NSString *file) {
         BOOL exists = NO;
         for (NSDictionary *p in profs) if ([p[@"name"] isEqualToString:dstName]) { exists = YES; break; }
         if (!exists) {
-            [profs addObject:@{@"name": dstName,
-                               @"created": meta[@"created"] ?: timestampName(),
-                               @"phone": meta[@"phone"] ?: @"",
-                               @"masked": meta[@"masked"] ?: @"",
-                               @"loggedIn": meta[@"loggedIn"] ?: @([meta[@"phone"] length] > 0)}];
+            // 关键：meta 里的画像（机型/序列号/IDFA/CAID…）要整块留住，
+            // 否则还原这条备份时会重新随机，等于换了台“新设备”，账号必被顶。
+            NSMutableDictionary *entry = [meta mutableCopy] ?: [NSMutableDictionary dictionary];
+            [entry removeObjectForKey:@"groups"];   // 旧手机的分组 UUID 在别的机器上没意义
+            entry[@"name"] = dstName;
+            if (![entry[@"created"] length]) entry[@"created"] = timestampName();
+            if (!entry[@"phone"]) entry[@"phone"] = @"";
+            if (!entry[@"masked"]) entry[@"masked"] = @"";
+            [profs addObject:entry];
         }
         [imported addObject:dstName];
     }
