@@ -1,4 +1,4 @@
-name: Build Tweak
+name: Build AKUN备份
 
 on:
   push:
@@ -6,13 +6,13 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  allinone:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Install dependencies
-        run: brew install make ldid
+        run: brew install make ldid dpkg
 
       - name: Setup Theos
         uses: actions/checkout@v4
@@ -33,143 +33,49 @@ jobs:
         env:
           THEOS: ${{ github.workspace }}/theos
 
-      - name: Build rootless deb
+      # 三个组件在同一个 runner 上顺序编译：macOS 并发额度只有 1，
+      # 拆成三个 job 会互相排队并被 15 分钟排队超时取消。
+      - name: Build tweak
         working-directory: tweak
         env:
           THEOS: ${{ github.workspace }}/theos
           THEOS_PACKAGE_SCHEME: rootless
         run: make package ROOTLESS=1 FINALPACKAGE=1
 
-      - name: Capture link diagnostics
-        working-directory: tweak
-        env:
-          THEOS: ${{ github.workspace }}/theos
-          THEOS_PACKAGE_SCHEME: rootless
-        run: |
-          echo "== vendor mod dirs =="; ls "$THEOS"/vendor/mod/
-          echo "== obj tree =="; find . -type d | sort
-          echo "== ldflags files =="; find . -name '*.ldflags' -exec sh -c 'echo "--- $1"; cat "$1"' _ {} \;
-          echo "== dry-run link line =="; make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1 -n 2>&1 | grep -E 'ld64|clang|rpath|CydiaSubstrate|\.dylib' | tail -25 > dryrun.txt
-          cat dryrun.txt
-          DF=$(find . -name 'SessionSwitchTweak.dylib' | head -1)
-          echo "dylib=$DF"
-          otool -l "$DF" | grep -A2 LC_RPATH || echo "no LC_RPATH"
-          otool -l "$DF" | grep -E 'LC_LOAD_DYLIB|name ' > rpath_report.txt
-
-      - name: Upload deb artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: session-switch-deb
-          path: |
-            tweak/packages/*.deb
-            tweak/rpath_report.txt
-            tweak/dryrun.txt
-
-  app:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install dependencies
-        run: brew install make ldid
-
-      - name: Setup Theos
-        uses: actions/checkout@v4
-        with:
-          repository: theos/theos
-          ref: master
-          submodules: recursive
-          path: theos
-
-      - name: Download iOS SDK (16.5)
-        run: |
-          git clone --quiet -n --depth=1 --filter=tree:0 https://github.com/theos/sdks.git
-          cd sdks
-          git sparse-checkout set --no-cone iPhoneOS16.5.sdk
-          git checkout
-          mkdir -p $THEOS/sdks
-          mv *.sdk $THEOS/sdks
-        env:
-          THEOS: ${{ github.workspace }}/theos
-
-      - name: Build rootless app
-        working-directory: app
-        env:
-          THEOS: ${{ github.workspace }}/theos
-          THEOS_PACKAGE_SCHEME: rootless
-        run: make package ROOTLESS=1 FINALPACKAGE=1
-
-      - name: Upload app artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: switchpad-app
-          path: app/packages/*.deb
-
-  helper:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install dependencies
-        run: brew install make ldid
-
-      - name: Setup Theos
-        uses: actions/checkout@v4
-        with:
-          repository: theos/theos
-          ref: master
-          submodules: recursive
-          path: theos
-
-      - name: Download iOS SDK (16.5)
-        run: |
-          git clone --quiet -n --depth=1 --filter=tree:0 https://github.com/theos/sdks.git
-          cd sdks
-          git sparse-checkout set --no-cone iPhoneOS16.5.sdk
-          git checkout
-          mkdir -p $THEOS/sdks
-          mv *.sdk $THEOS/sdks
-        env:
-          THEOS: ${{ github.workspace }}/theos
-
-      - name: Build rootless helper
+      - name: Build helper
         working-directory: helper
         env:
           THEOS: ${{ github.workspace }}/theos
           THEOS_PACKAGE_SCHEME: rootless
         run: make package ROOTLESS=1 FINALPACKAGE=1
 
-      - name: Upload helper artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: switchhelper-deb
-          path: helper/packages/*.deb
+      - name: Build app
+        working-directory: app
+        env:
+          THEOS: ${{ github.workspace }}/theos
+          THEOS_PACKAGE_SCHEME: rootless
+        run: make package ROOTLESS=1 FINALPACKAGE=1
 
-  merge:
-    needs: [build, app, helper]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install dpkg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq dpkg
-
-      - name: Download three debs
-        uses: actions/download-artifact@v4
-        with:
-          path: dl
-
-      - name: Merge into one deb
+      - name: Merge into single deb
         run: |
           set -e
-          T=$(ls dl/session-switch-deb/packages/*.deb | head -1)
-          H=$(ls dl/switchhelper-deb/*.deb | head -1)
-          A=$(ls dl/switchpad-app/*.deb | head -1)
+          T=$(ls tweak/packages/*.deb | head -1)
+          H=$(ls helper/packages/*.deb | head -1)
+          A=$(ls app/packages/*.deb | head -1)
           echo "tweak=$T"; echo "helper=$H"; echo "app=$A"
           sh packaging/merge.sh "$T" "$H" "$A" packaging/out
 
-      - name: Upload merged artifact
+      - name: Upload single deb
         uses: actions/upload-artifact@v4
         with:
           name: akunbackup-allinone
           path: packaging/out/*.deb
+
+      - name: Upload component debs
+        uses: actions/upload-artifact@v4
+        with:
+          name: akunbackup-parts
+          path: |
+            tweak/packages/*.deb
+            helper/packages/*.deb
+            app/packages/*.deb
