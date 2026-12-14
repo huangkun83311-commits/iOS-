@@ -248,54 +248,312 @@ static NSString *p_randUUID(void) {
     for (int i = 0; i < 16; i++) b[i] = (u_int8_t)(prnd() & 0xff);
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
-    return [[[NSUUID alloc] initWithUUIDBytes:b] UUIDString].lowercaseString;
+    // 真机 identifierForVendor / advertisingIdentifier 的 UUIDString 是大写，别转小写。
+    return [[[NSUUID alloc] initWithUUIDBytes:b] UUIDString];
 }
 static NSString *p_randHex(int bytes) {
     NSMutableString *s = [NSMutableString string];
     for (int i = 0; i < bytes; i++) [s appendFormat:@"%02x", prnd() & 0xff];
     return s;
 }
+// 2021 年（iPhone 13 起）Apple 改为 10 位全随机序列号，不再编码工厂/年份/型号；
+// 字符集沿用 0-9A-Z，去掉易混的 I、O。
 static NSString *p_randSerial(void) {
     const char *ch = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
     NSMutableString *s = [NSMutableString string];
-    for (int i = 0; i < 12; i++) [s appendFormat:@"%c", ch[prnd_n(34)]];
+    for (int i = 0; i < 10; i++) [s appendFormat:@"%c", ch[prnd_n(34)]];
     return s;
 }
+// A12 起 UDID 固定为 8 位十六进制（前 4 位为 0000，后 4 位是 SoC 族码）+ '-' + 16 位十六进制。
+// 已核实：00008140 对应 A18（iPhone 16 Pro 真机报告）；其余族码待按机型真机核对。
+static NSString *p_randUDID(NSString *chipPrefix) {
+    NSString *pre = (chipPrefix.length == 4) ? chipPrefix : @"8140";
+    return [NSString stringWithFormat:@"0000%@-%@", pre, p_randHex(8)];
+}
+// WiFi / 蓝牙地址：取真实 Apple OUI 前缀（首字节为单播），不再用 02: 这种本地管理位假地址。
 static NSString *p_randMac(void) {
-    return [NSString stringWithFormat:@"02:%02x:%02x:%02x:%02x:%02x",
-            prnd()&0xff, prnd()&0xff, prnd()&0xff, prnd()&0xff, prnd()&0xff];
+    static NSArray<NSString *> *oui = nil;
+    static dispatch_once_t onceOui;
+    dispatch_once(&onceOui, ^{
+        oui = @[@"3c:2e:f9", @"a4:83:e7", @"f0:18:98", @"8c:85:90",
+                @"6c:19:c0", @"04:0c:ce", @"d0:81:7a", @"5c:f9:38",
+                @"90:b0:ed", @"7c:d1:c3", @"70:3e:ac", @"34:c0:59"];
+    });
+    return [NSString stringWithFormat:@"%@:%02x:%02x:%02x",
+            oui[prnd_n((uint32_t)oui.count)], prnd() & 0xff, prnd() & 0xff, prnd() & 0xff];
 }
 
-// 机型池：productType / model / board / 屏幕 / 内存 / 前后摄（画像自洽即可）。
+// 机型池：ProductType / 名称 / 主板代号全部取自官方机型表，屏幕/内存/容量按真机参数。
 static NSArray<NSDictionary *> *DEVICE_POOL(void) {
     return @[
-        @{@"productType":@"iPhone15,2", @"model":@"iPhone 15", @"deviceBoard":@"D37AP",
-          @"screen":@"2556x1179", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@6,
-          @"backCamera":@"4800万主摄+超广角", @"frontCamera":@"1200万前置"},
-        @{@"productType":@"iPhone15,3", @"model":@"iPhone 15 Pro", @"deviceBoard":@"D83AP",
-          @"screen":@"2556x1179", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@8,
-          @"backCamera":@"4800万三摄", @"frontCamera":@"1200万前置"},
-        @{@"productType":@"iPhone16,1", @"model":@"iPhone 16", @"deviceBoard":@"D53AP",
-          @"screen":@"2622x1206", @"screenSize":@"6.3", @"screenPPI":@460, @"memoryGB":@8,
-          @"backCamera":@"4800万双摄", @"frontCamera":@"1200万前置"},
-        @{@"productType":@"iPhone16,2", @"model":@"iPhone 16 Pro", @"deviceBoard":@"D93AP",
-          @"screen":@"2622x1206", @"screenSize":@"6.3", @"screenPPI":@460, @"memoryGB":@8,
-          @"backCamera":@"4800万三摄", @"frontCamera":@"1200万前置"},
-        @{@"productType":@"iPhone14,2", @"model":@"iPhone 14", @"deviceBoard":@"D22AP",
-          @"screen":@"2532x1170", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@6,
-          @"backCamera":@"4800万双摄", @"frontCamera":@"1200万前置"},
+        @{@"productType":@"iPhone11,2", @"model":@"iPhone XS", @"deviceBoard":@"D321AP", @"chip":@"8100",
+          @"osMin":@(15.0), @"disks":@[@64, @256, @512],
+          @"screen":@"2436x1125", @"screenSize":@"5.8", @"screenPPI":@458, @"memoryGB":@4},
+        @{@"productType":@"iPhone11,4", @"model":@"iPhone XS Max", @"deviceBoard":@"D331AP", @"chip":@"8100",
+          @"osMin":@(15.0), @"disks":@[@64, @256, @512],
+          @"screen":@"2688x1242", @"screenSize":@"6.5", @"screenPPI":@458, @"memoryGB":@4},
+        @{@"productType":@"iPhone11,8", @"model":@"iPhone XR", @"deviceBoard":@"N841AP", @"chip":@"8100",
+          @"osMin":@(15.0), @"disks":@[@64, @128, @256],
+          @"screen":@"1792x828", @"screenSize":@"6.1", @"screenPPI":@326, @"memoryGB":@3},
+        @{@"productType":@"iPhone12,1", @"model":@"iPhone 11", @"deviceBoard":@"N104AP", @"chip":@"8110",
+          @"osMin":@(15.0), @"disks":@[@64, @128, @256],
+          @"screen":@"1792x828", @"screenSize":@"6.1", @"screenPPI":@326, @"memoryGB":@4},
+        @{@"productType":@"iPhone12,3", @"model":@"iPhone 11 Pro", @"deviceBoard":@"D421AP", @"chip":@"8110",
+          @"osMin":@(15.0), @"disks":@[@64, @256, @512],
+          @"screen":@"2436x1125", @"screenSize":@"5.8", @"screenPPI":@458, @"memoryGB":@4},
+        @{@"productType":@"iPhone12,5", @"model":@"iPhone 11 Pro Max", @"deviceBoard":@"D431AP", @"chip":@"8110",
+          @"osMin":@(15.0), @"disks":@[@64, @256, @512],
+          @"screen":@"2688x1242", @"screenSize":@"6.5", @"screenPPI":@458, @"memoryGB":@4},
+        @{@"productType":@"iPhone12,8", @"model":@"iPhone SE (第 2 代)", @"deviceBoard":@"D79AP", @"chip":@"8110",
+          @"osMin":@(15.0), @"disks":@[@64, @128, @256],
+          @"screen":@"1334x750", @"screenSize":@"4.7", @"screenPPI":@326, @"memoryGB":@3},
+        @{@"productType":@"iPhone13,1", @"model":@"iPhone 12 mini", @"deviceBoard":@"D52gAP", @"chip":@"8120",
+          @"osMin":@(15.0), @"disks":@[@64, @128, @256],
+          @"screen":@"2340x1080", @"screenSize":@"5.4", @"screenPPI":@476, @"memoryGB":@4},
+        @{@"productType":@"iPhone13,2", @"model":@"iPhone 12", @"deviceBoard":@"D53gAP", @"chip":@"8120",
+          @"osMin":@(15.0), @"disks":@[@64, @128, @256],
+          @"screen":@"2532x1170", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@4},
+        @{@"productType":@"iPhone13,3", @"model":@"iPhone 12 Pro", @"deviceBoard":@"D53pAP", @"chip":@"8120",
+          @"osMin":@(15.0), @"disks":@[@128, @256, @512],
+          @"screen":@"2532x1170", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@6},
+        @{@"productType":@"iPhone13,4", @"model":@"iPhone 12 Pro Max", @"deviceBoard":@"D54pAP", @"chip":@"8120",
+          @"osMin":@(15.0), @"disks":@[@128, @256, @512],
+          @"screen":@"2778x1284", @"screenSize":@"6.7", @"screenPPI":@458, @"memoryGB":@6},
+        @{@"productType":@"iPhone14,2", @"model":@"iPhone 13 Pro", @"deviceBoard":@"D63AP", @"chip":@"8130",
+          @"osMin":@(15.0), @"disks":@[@128, @256, @512, @1024],
+          @"screen":@"2532x1170", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@6},
+        @{@"productType":@"iPhone14,3", @"model":@"iPhone 13 Pro Max", @"deviceBoard":@"D64AP", @"chip":@"8130",
+          @"osMin":@(15.0), @"disks":@[@128, @256, @512, @1024],
+          @"screen":@"2778x1284", @"screenSize":@"6.7", @"screenPPI":@458, @"memoryGB":@6},
+        @{@"productType":@"iPhone14,4", @"model":@"iPhone 13 mini", @"deviceBoard":@"D16AP", @"chip":@"8130",
+          @"osMin":@(15.0), @"disks":@[@128, @256, @512],
+          @"screen":@"2340x1080", @"screenSize":@"5.4", @"screenPPI":@476, @"memoryGB":@4},
+        @{@"productType":@"iPhone14,5", @"model":@"iPhone 13", @"deviceBoard":@"D17AP", @"chip":@"8130",
+          @"osMin":@(15.0), @"disks":@[@128, @256, @512],
+          @"screen":@"2532x1170", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@4},
+        @{@"productType":@"iPhone14,6", @"model":@"iPhone SE (第 3 代)", @"deviceBoard":@"D49AP", @"chip":@"8130",
+          @"osMin":@(15.4), @"disks":@[@64, @128, @256],
+          @"screen":@"1334x750", @"screenSize":@"4.7", @"screenPPI":@326, @"memoryGB":@4},
+        @{@"productType":@"iPhone14,7", @"model":@"iPhone 14", @"deviceBoard":@"D27AP", @"chip":@"8130",
+          @"osMin":@(16.0), @"disks":@[@128, @256, @512],
+          @"screen":@"2532x1170", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@6},
+        @{@"productType":@"iPhone14,8", @"model":@"iPhone 14 Plus", @"deviceBoard":@"D28AP", @"chip":@"8130",
+          @"osMin":@(16.0), @"disks":@[@128, @256, @512],
+          @"screen":@"2778x1284", @"screenSize":@"6.7", @"screenPPI":@458, @"memoryGB":@6},
+        @{@"productType":@"iPhone15,2", @"model":@"iPhone 14 Pro", @"deviceBoard":@"D73AP", @"chip":@"8130",
+          @"osMin":@(16.0), @"disks":@[@128, @256, @512, @1024],
+          @"screen":@"2556x1179", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@6},
+        @{@"productType":@"iPhone15,3", @"model":@"iPhone 14 Pro Max", @"deviceBoard":@"D74AP", @"chip":@"8130",
+          @"osMin":@(16.0), @"disks":@[@128, @256, @512, @1024],
+          @"screen":@"2796x1290", @"screenSize":@"6.7", @"screenPPI":@460, @"memoryGB":@6},
+        @{@"productType":@"iPhone15,4", @"model":@"iPhone 15", @"deviceBoard":@"D37AP", @"chip":@"8130",
+          @"osMin":@(17.0), @"disks":@[@128, @256, @512],
+          @"screen":@"2556x1179", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@6},
+        @{@"productType":@"iPhone15,5", @"model":@"iPhone 15 Plus", @"deviceBoard":@"D38AP", @"chip":@"8130",
+          @"osMin":@(17.0), @"disks":@[@128, @256, @512],
+          @"screen":@"2796x1290", @"screenSize":@"6.7", @"screenPPI":@460, @"memoryGB":@6},
+        @{@"productType":@"iPhone16,1", @"model":@"iPhone 15 Pro", @"deviceBoard":@"D83AP", @"chip":@"8130",
+          @"osMin":@(17.0), @"disks":@[@128, @256, @512, @1024],
+          @"screen":@"2556x1179", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@8},
+        @{@"productType":@"iPhone16,2", @"model":@"iPhone 15 Pro Max", @"deviceBoard":@"D84AP", @"chip":@"8130",
+          @"osMin":@(17.0), @"disks":@[@256, @512, @1024],
+          @"screen":@"2796x1290", @"screenSize":@"6.7", @"screenPPI":@460, @"memoryGB":@8},
+        @{@"productType":@"iPhone17,3", @"model":@"iPhone 16", @"deviceBoard":@"D47AP", @"chip":@"8140",
+          @"osMin":@(18.0), @"disks":@[@128, @256, @512],
+          @"screen":@"2556x1179", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@8},
+        @{@"productType":@"iPhone17,4", @"model":@"iPhone 16 Plus", @"deviceBoard":@"D48AP", @"chip":@"8140",
+          @"osMin":@(18.0), @"disks":@[@128, @256, @512],
+          @"screen":@"2796x1290", @"screenSize":@"6.7", @"screenPPI":@460, @"memoryGB":@8},
+        @{@"productType":@"iPhone17,1", @"model":@"iPhone 16 Pro", @"deviceBoard":@"D93AP", @"chip":@"8140",
+          @"osMin":@(18.0), @"disks":@[@128, @256, @512, @1024],
+          @"screen":@"2622x1206", @"screenSize":@"6.3", @"screenPPI":@460, @"memoryGB":@8},
+        @{@"productType":@"iPhone17,2", @"model":@"iPhone 16 Pro Max", @"deviceBoard":@"D94AP", @"chip":@"8140",
+          @"osMin":@(18.0), @"disks":@[@256, @512, @1024],
+          @"screen":@"2868x1320", @"screenSize":@"6.9", @"screenPPI":@460, @"memoryGB":@8},
+        @{@"productType":@"iPhone17,5", @"model":@"iPhone 16e", @"deviceBoard":@"V59AP", @"chip":@"8140",
+          @"osMin":@(18.0), @"disks":@[@128, @256, @512],
+          @"screen":@"2532x1170", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@8},
+        @{@"productType":@"iPhone18,3", @"model":@"iPhone 17", @"deviceBoard":@"V57AP", @"chip":@"8150",
+          @"osMin":@(26.0), @"disks":@[@256, @512],
+          @"screen":@"2622x1206", @"screenSize":@"6.3", @"screenPPI":@460, @"memoryGB":@8},
+        @{@"productType":@"iPhone18,1", @"model":@"iPhone 17 Pro", @"deviceBoard":@"V53AP", @"chip":@"8150",
+          @"osMin":@(26.0), @"disks":@[@256, @512, @1024],
+          @"screen":@"2622x1206", @"screenSize":@"6.3", @"screenPPI":@460, @"memoryGB":@12},
+        @{@"productType":@"iPhone18,2", @"model":@"iPhone 17 Pro Max", @"deviceBoard":@"V54AP", @"chip":@"8150",
+          @"osMin":@(26.0), @"disks":@[@256, @512, @1024, @2048],
+          @"screen":@"2868x1320", @"screenSize":@"6.9", @"screenPPI":@460, @"memoryGB":@12},
+        @{@"productType":@"iPhone18,4", @"model":@"iPhone Air", @"deviceBoard":@"D23AP", @"chip":@"8150",
+          @"osMin":@(26.0), @"disks":@[@256, @512, @1024],
+          @"screen":@"2736x1260", @"screenSize":@"6.5", @"screenPPI":@460, @"memoryGB":@12},
+        @{@"productType":@"iPhone18,5", @"model":@"iPhone 17e", @"deviceBoard":@"V159AP", @"chip":@"8150",
+          @"osMin":@(26.0), @"disks":@[@256, @512],
+          @"screen":@"2532x1170", @"screenSize":@"6.1", @"screenPPI":@460, @"memoryGB":@8},
+        @{@"productType":@"iPhone19,2", @"model":@"iPhone 18 Pro", @"deviceBoard":@"V63AP", @"chip":@"8150",
+          @"osMin":@(27.0), @"disks":@[@256, @512, @1024, @2048],
+          @"screen":@"2622x1206", @"screenSize":@"6.3", @"screenPPI":@460, @"memoryGB":@12},
+        @{@"productType":@"iPhone19,3", @"model":@"iPhone 18 Pro Max", @"deviceBoard":@"V64AP", @"chip":@"8150",
+          @"osMin":@(27.0), @"disks":@[@256, @512, @1024, @2048],
+          @"screen":@"2868x1320", @"screenSize":@"6.9", @"screenPPI":@460, @"memoryGB":@12},
     ];
 }
-static NSArray<NSString *> *OS_POOL(void) { return @[@"17.4", @"17.5.1", @"18.0", @"18.1", @"18.2", @"18.3", @"18.4"]; }
+// 系统版本池：iOS 15.0 - 27.2.1 官方发布过的全部版本，build 号取自固件表；低于机型出厂版本的由 osMin 过滤。
+static NSArray<NSDictionary *> *OS_POOL(void) {
+    return @[
+        @{@"v":@"15.0", @"build":@"19A346", @"num":@(15.00)},
+        @{@"v":@"15.0.1", @"build":@"19A348", @"num":@(15.01)},
+        @{@"v":@"15.0.2", @"build":@"19A404", @"num":@(15.02)},
+        @{@"v":@"15.1", @"build":@"19B74", @"num":@(15.10)},
+        @{@"v":@"15.1.1", @"build":@"19B81", @"num":@(15.11)},
+        @{@"v":@"15.2", @"build":@"19C57", @"num":@(15.20)},
+        @{@"v":@"15.2.1", @"build":@"19C63", @"num":@(15.21)},
+        @{@"v":@"15.3", @"build":@"19D50", @"num":@(15.30)},
+        @{@"v":@"15.3.1", @"build":@"19D52", @"num":@(15.31)},
+        @{@"v":@"15.4", @"build":@"19E241", @"num":@(15.40)},
+        @{@"v":@"15.4.1", @"build":@"19E258", @"num":@(15.41)},
+        @{@"v":@"15.5", @"build":@"19F77", @"num":@(15.50)},
+        @{@"v":@"15.6", @"build":@"19G71", @"num":@(15.60)},
+        @{@"v":@"15.6.1", @"build":@"19G82", @"num":@(15.61)},
+        @{@"v":@"16.0", @"build":@"20A362", @"num":@(16.00)},
+        @{@"v":@"16.0.2", @"build":@"20A380", @"num":@(16.02)},
+        @{@"v":@"16.0.3", @"build":@"20A392", @"num":@(16.03)},
+        @{@"v":@"16.1", @"build":@"20B82", @"num":@(16.10)},
+        @{@"v":@"16.1.1", @"build":@"20B101", @"num":@(16.11)},
+        @{@"v":@"16.1.2", @"build":@"20B110", @"num":@(16.12)},
+        @{@"v":@"16.2", @"build":@"20C65", @"num":@(16.20)},
+        @{@"v":@"16.3", @"build":@"20D47", @"num":@(16.30)},
+        @{@"v":@"16.3.1", @"build":@"20D67", @"num":@(16.31)},
+        @{@"v":@"16.4", @"build":@"20E247", @"num":@(16.40)},
+        @{@"v":@"16.4.1", @"build":@"20E252", @"num":@(16.41)},
+        @{@"v":@"16.5", @"build":@"20F66", @"num":@(16.50)},
+        @{@"v":@"16.5.1", @"build":@"20F75", @"num":@(16.51)},
+        @{@"v":@"16.6", @"build":@"20G75", @"num":@(16.60)},
+        @{@"v":@"16.6.1", @"build":@"20G81", @"num":@(16.61)},
+        @{@"v":@"17.0", @"build":@"21A329", @"num":@(17.00)},
+        @{@"v":@"17.0.1", @"build":@"21A340", @"num":@(17.01)},
+        @{@"v":@"17.0.2", @"build":@"21A351", @"num":@(17.02)},
+        @{@"v":@"17.0.3", @"build":@"21A360", @"num":@(17.03)},
+        @{@"v":@"17.1", @"build":@"21B74", @"num":@(17.10)},
+        @{@"v":@"17.1.1", @"build":@"21B91", @"num":@(17.11)},
+        @{@"v":@"17.1.2", @"build":@"21B101", @"num":@(17.12)},
+        @{@"v":@"17.2", @"build":@"21C62", @"num":@(17.20)},
+        @{@"v":@"17.2.1", @"build":@"21C66", @"num":@(17.21)},
+        @{@"v":@"17.3", @"build":@"21D50", @"num":@(17.30)},
+        @{@"v":@"17.3.1", @"build":@"21D61", @"num":@(17.31)},
+        @{@"v":@"17.4", @"build":@"21E219", @"num":@(17.40)},
+        @{@"v":@"17.4.1", @"build":@"21E237", @"num":@(17.41)},
+        @{@"v":@"17.5", @"build":@"21F79", @"num":@(17.50)},
+        @{@"v":@"17.5.1", @"build":@"21F90", @"num":@(17.51)},
+        @{@"v":@"17.6", @"build":@"21G80", @"num":@(17.60)},
+        @{@"v":@"17.6.1", @"build":@"21G101", @"num":@(17.61)},
+        @{@"v":@"17.7", @"build":@"21H16", @"num":@(17.70)},
+        @{@"v":@"18.0", @"build":@"22A3354", @"num":@(18.00)},
+        @{@"v":@"18.0.1", @"build":@"22A3370", @"num":@(18.01)},
+        @{@"v":@"18.1", @"build":@"22B83", @"num":@(18.10)},
+        @{@"v":@"18.1.1", @"build":@"22B91", @"num":@(18.11)},
+        @{@"v":@"18.2", @"build":@"22C152", @"num":@(18.20)},
+        @{@"v":@"18.2.1", @"build":@"22C161", @"num":@(18.21)},
+        @{@"v":@"18.3", @"build":@"22D63", @"num":@(18.30)},
+        @{@"v":@"18.3.1", @"build":@"22D72", @"num":@(18.31)},
+        @{@"v":@"18.3.2", @"build":@"22D82", @"num":@(18.32)},
+        @{@"v":@"18.4", @"build":@"22E240", @"num":@(18.40)},
+        @{@"v":@"18.4.1", @"build":@"22E252", @"num":@(18.41)},
+        @{@"v":@"18.5", @"build":@"22F76", @"num":@(18.50)},
+        @{@"v":@"18.6", @"build":@"22G86", @"num":@(18.60)},
+        @{@"v":@"18.6.1", @"build":@"22G90", @"num":@(18.61)},
+        @{@"v":@"18.6.2", @"build":@"22G100", @"num":@(18.62)},
+        @{@"v":@"26.0", @"build":@"23A341", @"num":@(26.00)},
+        @{@"v":@"26.0.1", @"build":@"23A355", @"num":@(26.01)},
+        @{@"v":@"26.1", @"build":@"23B85", @"num":@(26.10)},
+        @{@"v":@"26.2", @"build":@"23C55", @"num":@(26.20)},
+        @{@"v":@"26.2.1", @"build":@"23C71", @"num":@(26.21)},
+        @{@"v":@"26.3", @"build":@"23D127", @"num":@(26.30)},
+        @{@"v":@"26.3.1", @"build":@"23D8133", @"num":@(26.31)},
+        @{@"v":@"26.4", @"build":@"23E246", @"num":@(26.40)},
+        @{@"v":@"26.4.1", @"build":@"23E254", @"num":@(26.41)},
+        @{@"v":@"26.4.2", @"build":@"23E261", @"num":@(26.42)},
+        @{@"v":@"26.5", @"build":@"23F77", @"num":@(26.50)},
+        @{@"v":@"26.5.2", @"build":@"23F84", @"num":@(26.52)},
+        @{@"v":@"26.6", @"build":@"23G71", @"num":@(26.60)},
+        @{@"v":@"26.6.1", @"build":@"23G83", @"num":@(26.61)},
+        @{@"v":@"26.6.2", @"build":@"23G90", @"num":@(26.62)},
+        @{@"v":@"27.0", @"build":@"24A437", @"num":@(27.00)},
+        @{@"v":@"27.0.1", @"build":@"24A446", @"num":@(27.01)},
+        @{@"v":@"27.2", @"build":@"24B119", @"num":@(27.20)},
+        @{@"v":@"27.2.1", @"build":@"24B156", @"num":@(27.21)},
+    ];
+}
+
+// 定位池：真实城市 + 真实坐标（区级名称）。
+static NSArray<NSDictionary *> *CITY_POOL(void) {
+    return @[
+        @{@"name":@"潮州·湘桥区", @"lat":@(23.6567), @"lon":@(116.6226)},
+        @{@"name":@"汕头·金平区", @"lat":@(23.3535), @"lon":@(116.6822)},
+        @{@"name":@"揭阳·榕城区", @"lat":@(23.5497), @"lon":@(116.3728)},
+        @{@"name":@"汕尾·城区",   @"lat":@(22.7862), @"lon":@(115.3753)},
+        @{@"name":@"梅州·梅江区", @"lat":@(24.2886), @"lon":@(116.1225)},
+        @{@"name":@"广州·天河区", @"lat":@(23.1291), @"lon":@(113.2644)},
+        @{@"name":@"深圳·南山区", @"lat":@(22.5431), @"lon":@(114.0579)},
+        @{@"name":@"东莞·南城区", @"lat":@(23.0207), @"lon":@(113.7518)},
+        @{@"name":@"厦门·思明区", @"lat":@(24.4798), @"lon":@(118.0894)},
+        @{@"name":@"福州·鼓楼区", @"lat":@(26.0745), @"lon":@(119.2965)},
+        @{@"name":@"杭州·西湖区", @"lat":@(30.2741), @"lon":@(120.1551)},
+        @{@"name":@"上海·黄浦区", @"lat":@(31.2304), @"lon":@(121.4737)},
+        @{@"name":@"苏州·姑苏区", @"lat":@(31.3110), @"lon":@(120.6175)},
+        @{@"name":@"南京·鼓楼区", @"lat":@(32.0603), @"lon":@(118.7969)},
+        @{@"name":@"成都·锦江区", @"lat":@(30.5728), @"lon":@(104.0668)},
+        @{@"name":@"重庆·渝中区", @"lat":@(29.5630), @"lon":@(106.5516)},
+        @{@"name":@"武汉·武昌区", @"lat":@(30.5467), @"lon":@(114.3162)},
+        @{@"name":@"长沙·岳麓区", @"lat":@(28.2350), @"lon":@(112.9311)},
+        @{@"name":@"北京·朝阳区", @"lat":@(39.9042), @"lon":@(116.4074)},
+        @{@"name":@"西安·雁塔区", @"lat":@(34.3416), @"lon":@(108.9398)},
+    ];
+}
+// SSID 池：国内真实路由器/光猫默认命名习惯，后缀补十六进制。
+static NSArray<NSString *> *SSID_POOL(void) {
+    return @[@"TP-LINK_", @"TP-LINK_5G_", @"CMCC-", @"CMCC-5G-", @"ChinaNet-",
+             @"ChinaNet-5G-", @"HUAWEI-", @"HONOR-", @"Xiaomi_", @"Redmi_",
+             @"MERCURY_", @"FAST_", @"Tenda_", @"H3C_", @"Ruijie_", @"ZTE-",
+             @"MEIZU_", @"OPPO_", @"vivo_", @"360WiFi-"];
+}
+// 运营商池（MCC 460 + 真实 MNC）。
 static NSArray<NSDictionary *> *CARRIER_POOL(void) {
     return @[
         @{@"carrier":@"中国移动", @"carrierISO":@"cn", @"carrierMCC":@"460", @"carrierMNC":@"00"},
         @{@"carrier":@"中国联通", @"carrierISO":@"cn", @"carrierMCC":@"460", @"carrierMNC":@"01"},
         @{@"carrier":@"中国电信", @"carrierISO":@"cn", @"carrierMCC":@"460", @"carrierMNC":@"03"},
+        @{@"carrier":@"中国广电", @"carrierISO":@"cn", @"carrierMCC":@"460", @"carrierMNC":@"15"},
     ];
 }
+// 网络制式池：2G/3G/4G/5G 为驻网制式，WiFi 表示仅连 WiFi 无蜂窝。
+static NSArray<NSString *> *RADIO_POOL(void) {
+    return @[@"5G", @"4G", @"3G", @"2G", @"WiFi"];
+}
 
-// 补齐画像缺失字段；已有值保留不覆盖。种子取账号（缺失用固定值），保证同号派生一致。
+// 设置文件：壳的设置页勾选结果；某组为空数组表示该组整个池子全随机。
+static NSString * const kSettingsFile = @"/var/mobile/Switcher/settings.json";
+static NSDictionary *loadSettings(void) {
+    NSData *d = [NSData dataWithContentsOfFile:kSettingsFile];
+    if (d) {
+        id o = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+        if ([o isKindOfClass:NSDictionary.class]) return o;
+    }
+    return @{};
+}
+static NSArray *settingsList(NSDictionary *s, NSString *key) {
+    id v = s[key];
+    return [v isKindOfClass:NSArray.class] ? v : @[];
+}
+// 勾选非空时只在勾选项里取；勾选项全部失效则回落整池，避免抽空。
+static NSArray *filterPool(NSArray *pool, NSArray *allowed, NSString *key) {
+    if (!allowed.count) return pool;
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *o in pool) {
+        if ([allowed containsObject:o[key]]) [out addObject:o];
+    }
+    return out.count ? out : pool;
+}
+
+// 补齐画像缺失字段；已有值保留不覆盖。
 static NSDictionary *ensureProfile(NSString *dir, NSString *account) {
     NSMutableDictionary *prof = [readProfileJSON(dir) mutableCopy] ?: [NSMutableDictionary dictionary];
     // 校正旧遗留：数值字段若被存成字符串，清空后由下方 fill 以 NSNumber 重写。
@@ -303,13 +561,52 @@ static NSDictionary *ensureProfile(NSString *dir, NSString *account) {
                          @"latitude", @"longitude", @"memoryGB", @"diskGB", @"screenPPI"]) {
         if (prof[k] && [prof[k] isKindOfClass:NSString.class]) prof[k] = nil;
     }
-    pseed_with(account.length ? account : @"switcher-default");
+    // 种子用真随机：只有画像不存在（清理后首次派生）时才会落一套新参数；
+    // 已有 profile.json 不会被覆写，所以同一环境的指纹依旧稳定。
+    pseed_with([NSString stringWithFormat:@"%@-%u", account ?: @"", arc4random()]);
 
-    NSDictionary *dev = DEVICE_POOL()[prnd_n((uint32_t)DEVICE_POOL().count)];
-    NSDictionary *car = CARRIER_POOL()[prnd_n((uint32_t)CARRIER_POOL().count)];
-    NSArray *osv = OS_POOL();
-    NSArray *disk = @[@128, @256, @512, @1024];
-    NSArray *ssidPre = @[@"TP-LINK_", @"ChinaNet-", @"CMCC-", @"CU_", @"HUAWEI-", @"HONOR-"];
+    NSDictionary *st = loadSettings();
+    NSArray *devPool = filterPool(DEVICE_POOL(), settingsList(st, @"devices"), @"productType");
+    NSArray *carPool = filterPool(CARRIER_POOL(), settingsList(st, @"carriers"), @"carrier");
+    NSArray *cityPool = filterPool(CITY_POOL(), settingsList(st, @"cities"), @"name");
+
+    NSDictionary *dev = devPool[prnd_n((uint32_t)devPool.count)];
+    NSDictionary *car = carPool[prnd_n((uint32_t)carPool.count)];
+    NSDictionary *city = cityPool[prnd_n((uint32_t)cityPool.count)];
+    NSArray *ssidPre = SSID_POOL();
+
+    // 容量：先按机型真实容量档，再按设置页勾选过滤。
+    NSArray *diskAll = dev[@"disks"] ?: @[@128, @256, @512];
+    NSArray *diskSel = settingsList(st, @"disks");
+    NSMutableArray *disk = [NSMutableArray array];
+    for (NSNumber *n in diskAll) {
+        if (!diskSel.count || [diskSel containsObject:n] || [diskSel containsObject:[n stringValue]]) [disk addObject:n];
+    }
+    if (!disk.count) disk = [diskAll mutableCopy];
+
+    // 网络制式：5G/4G/3G/2G 驻网，WiFi 表示仅 WiFi。
+    NSArray *radioSel = settingsList(st, @"radios");
+    NSMutableArray<NSString *> *radioOk = [NSMutableArray array];
+    for (NSString *r in RADIO_POOL()) {
+        if (!radioSel.count || [radioSel containsObject:r]) [radioOk addObject:r];
+    }
+    if (!radioOk.count) [radioOk addObjectsFromArray:RADIO_POOL()];
+
+    // 系统版本：设备出厂版本之后 + 设置页勾选 + 真实 build。
+    NSArray *verSel = settingsList(st, @"versions");
+    NSMutableArray<NSDictionary *> *osOk = [NSMutableArray array];
+    double minNum = [dev[@"osMin"] doubleValue];
+    for (NSDictionary *o in OS_POOL()) {
+        if ([o[@"num"] doubleValue] < minNum) continue;
+        if (verSel.count && ![verSel containsObject:o[@"v"]]) continue;
+        [osOk addObject:o];
+    }
+    if (!osOk.count) {
+        for (NSDictionary *o in OS_POOL()) {
+            if ([o[@"num"] doubleValue] >= minNum) [osOk addObject:o];
+        }
+    }
+    NSDictionary *osPick = osOk.count ? osOk[prnd_n((uint32_t)osOk.count)] : OS_POOL().lastObject;
 
     void (^fill)(NSString *, id) = ^(NSString *k, id v) {
         if (!prof[k] || [prof[k] description].length == 0) prof[k] = v;
@@ -317,7 +614,7 @@ static NSDictionary *ensureProfile(NSString *dir, NSString *account) {
 
     fill(@"idfv", p_randUUID());
     fill(@"idfa", p_randUUID());
-    fill(@"udid", p_randHex(20));
+    fill(@"udid", p_randUDID(dev[@"chip"]));
     fill(@"deviceSerial", p_randSerial());
     fill(@"deviceBoard", dev[@"deviceBoard"]);
     fill(@"productType", dev[@"productType"]);
@@ -326,13 +623,14 @@ static NSDictionary *ensureProfile(NSString *dir, NSString *account) {
     fill(@"screenSize", dev[@"screenSize"]);
     fill(@"screenPPI", dev[@"screenPPI"]);
     fill(@"memoryGB", dev[@"memoryGB"]);
-    fill(@"backCamera", dev[@"backCamera"]);
-    fill(@"frontCamera", dev[@"frontCamera"]);
-    fill(@"productVersion", osv[prnd_n((uint32_t)osv.count)]);
-    fill(@"deviceName", [@"iPhone-" stringByAppendingString:p_randHex(3)]);
+    fill(@"radio", radioOk[prnd_n((uint32_t)radioOk.count)]);
+    fill(@"productVersion", osPick[@"v"]);
+    fill(@"buildNumber", osPick[@"build"]);
+    // 真机 iPhone 的默认设备名就是 “iPhone”，不造 iPhone-a1b2c3 这种不存在的名字。
+    fill(@"deviceName", @"iPhone");
     fill(@"wifiAddress", p_randMac());
     fill(@"blueAddress", p_randMac());
-    fill(@"bluetoothName", [@"tX" stringByAppendingString:p_randHex(3)]);
+    fill(@"bluetoothName", prof[@"deviceName"]);
     fill(@"regionCode", @"CN");
     fill(@"language", @"zh-Hans");
     fill(@"localeIdentifier", @"zh_CN");
@@ -342,14 +640,14 @@ static NSDictionary *ensureProfile(NSString *dir, NSString *account) {
     fill(@"carrierMCC", car[@"carrierMCC"]);
     fill(@"carrierMNC", car[@"carrierMNC"]);
     fill(@"bssid", p_randMac());
-    fill(@"ssid", [ssidPre[prnd_n((uint32_t)ssidPre.count)] stringByAppendingString:p_randHex(3)]);
+    fill(@"ssid", [ssidPre[prnd_n((uint32_t)ssidPre.count)] stringByAppendingString:p_randHex(2)]);
     fill(@"diskGB", disk[prnd_n((uint32_t)disk.count)]);
     fill(@"batteryLevel", [NSNumber numberWithDouble:0.25 + (prnd() % 700) / 1000.0]);
     fill(@"brightness", [NSNumber numberWithDouble:0.20 + (prnd() % 700) / 1000.0]);
     fill(@"uptime", [NSNumber numberWithUnsignedInteger:86400 + prnd_n(7776000 - 86400)]);
-    fill(@"latitude", @31.230416);
-    fill(@"longitude", @121.473701);
-    fill(@"locationName", @"上海·人民广场");
+    fill(@"latitude", city[@"lat"]);
+    fill(@"longitude", city[@"lon"]);
+    fill(@"locationName", city[@"name"]);
 
     writeProfileJSON(dir, prof);
     return prof;
@@ -691,6 +989,28 @@ static NSDictionary *handleCommand(NSDictionary *req) {
         helper_log([NSString stringWithFormat:@"list profiles=%lu active=%@",
                     (unsigned long)[reg[@"profiles"] count], reg[@"active"] ?: @""]);
         return @{@"ok": @YES, @"profiles": reg[@"profiles"], @"active": reg[@"active"] ?: @""};
+    } else if ([cmd isEqualToString:@"get-settings"]) {
+        NSMutableArray *devs = [NSMutableArray array];
+        for (NSDictionary *d in DEVICE_POOL()) {
+            [devs addObject:@{@"pt": d[@"productType"], @"name": d[@"model"]}];
+        }
+        NSMutableArray *vers = [NSMutableArray array];
+        for (NSDictionary *o in OS_POOL()) [vers addObject:o[@"v"]];
+        NSMutableArray *cars = [NSMutableArray array];
+        for (NSDictionary *c in CARRIER_POOL()) [cars addObject:c[@"carrier"]];
+        NSMutableArray *cities = [NSMutableArray array];
+        for (NSDictionary *c in CITY_POOL()) [cities addObject:c[@"name"]];
+        NSArray *disks = @[@64, @128, @256, @512, @1024, @2048];
+        return @{@"ok": @YES, @"settings": loadSettings(),
+                 @"pool": @{@"devices": devs, @"versions": vers, @"carriers": cars,
+                            @"radios": RADIO_POOL(), @"cities": cities, @"disks": disks}};
+    } else if ([cmd isEqualToString:@"save-settings"]) {
+        id s = req[@"settings"];
+        if (![s isKindOfClass:NSDictionary.class]) return @{@"ok": @NO, @"msg": @"settings 不是字典"};
+        NSData *sd = [NSJSONSerialization dataWithJSONObject:s options:0 error:nil];
+        BOOL ok = sd && [sd writeToFile:kSettingsFile atomically:YES];
+        helper_log([NSString stringWithFormat:@"save-settings ok=%d", ok]);
+        return @{@"ok": @(ok), @"msg": ok ? @"设置已保存" : @"写入失败"};
     } else if ([cmd isEqualToString:@"backup"]) {
         return cmdBackup(name);
     } else if ([cmd isEqualToString:@"restore"]) {

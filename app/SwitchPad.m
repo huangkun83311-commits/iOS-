@@ -15,6 +15,13 @@ static NSString * const kSockPath = @"/var/mobile/Switcher/helper.sock";
 static void ss_log(NSString *line);
 static NSUInteger countSub(UIView *v);
 
+@interface SettingsVC : UITableViewController
+@property (nonatomic, strong) NSMutableArray<NSDictionary *> *groups;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableSet *> *sel;
+@property (nonatomic, strong) NSMutableSet<NSString *> *expanded;
+- (instancetype)initWithPool:(NSDictionary *)pool settings:(NSDictionary *)settings;
+@end
+
 #pragma mark - 助手客户端（本地 Unix socket）
 
 static NSDictionary *helperCall(NSDictionary *req) {
@@ -347,7 +354,26 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
 
 - (void)tabTap:(UIButton *)b {
     if (b.tag < 2) { [self showPanel:b.tag]; }
+    else if (b.tag == 2) { [self openSettings]; }
     else { [self placeholder:nil]; }
+}
+
+- (void)openSettings {
+    [self setBusy:YES];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary *resp = helperCall(@{@"cmd": @"get-settings"});
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self setBusy:NO];
+            if (![resp[@"ok"] boolValue]) {
+                [self toast:resp[@"msg"] ?: @"读取设置失败"];
+                return;
+            }
+            SettingsVC *vc = [[SettingsVC alloc] initWithPool:resp[@"pool"] ?: @{}
+                                                      settings:resp[@"settings"] ?: @{}];
+            UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+            [self presentViewController:nav animated:YES completion:nil];
+        });
+    });
 }
 
 - (void)showPanel:(NSInteger)idx {
@@ -502,6 +528,180 @@ static UILabel *label(NSString *text, CGFloat size, UIColor *color, UIFontWeight
         NSDictionary *p = self.backups[indexPath.row];
         [self runCommand:@{@"cmd": @"delete", @"name": p[@"name"] ?: @""}];
     }
+}
+
+@end
+
+#pragma mark - 随机参数设置页
+
+@implementation SettingsVC
+
+- (NSArray *)itemsFrom:(NSArray *)raw kind:(NSString *)kind {
+    NSMutableArray *out = [NSMutableArray array];
+    for (id o in raw) {
+        if ([kind isEqualToString:@"device"]) {
+            NSDictionary *d = [o isKindOfClass:NSDictionary.class] ? o : @{};
+            NSString *pt = d[@"pt"] ?: @"";
+            NSString *nm = d[@"name"] ?: @"";
+            [out addObject:@{@"v": pt, @"t": [NSString stringWithFormat:@"%@（%@）", nm, pt]}];
+        } else if ([kind isEqualToString:@"ver"]) {
+            NSString *s = [o description] ?: @"";
+            [out addObject:@{@"v": s, @"t": [@"iOS " stringByAppendingString:s]}];
+        } else if ([kind isEqualToString:@"disk"]) {
+            NSString *s = [o description] ?: @"";
+            [out addObject:@{@"v": s, @"t": [s stringByAppendingString:@"GB"]}];
+        } else {
+            NSString *s = [o description] ?: @"";
+            [out addObject:@{@"v": s, @"t": s}];
+        }
+    }
+    return out;
+}
+
+- (instancetype)initWithPool:(NSDictionary *)pool settings:(NSDictionary *)settings {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    if (self) {
+        self.title = @"随机参数";
+        self.groups = [@[
+            @{@"key": @"devices",  @"title": @"机型",     @"items": [self itemsFrom:pool[@"devices"] ?: @[] kind:@"device"]},
+            @{@"key": @"versions", @"title": @"系统版本", @"items": [self itemsFrom:pool[@"versions"] ?: @[] kind:@"ver"]},
+            @{@"key": @"carriers", @"title": @"运营商",   @"items": [self itemsFrom:pool[@"carriers"] ?: @[] kind:@"text"]},
+            @{@"key": @"radios",   @"title": @"网络制式", @"items": [self itemsFrom:pool[@"radios"] ?: @[] kind:@"text"]},
+            @{@"key": @"cities",   @"title": @"定位地区", @"items": [self itemsFrom:pool[@"cities"] ?: @[] kind:@"text"]},
+            @{@"key": @"disks",    @"title": @"存储容量", @"items": [self itemsFrom:pool[@"disks"] ?: @[] kind:@"disk"]},
+        ] mutableCopy];
+        self.sel = [NSMutableDictionary dictionary];
+        for (NSDictionary *g in self.groups) {
+            NSMutableSet *set = [NSMutableSet set];
+            id saved = settings[g[@"key"]];
+            if ([saved isKindOfClass:NSArray.class]) {
+                for (id v in saved) [set addObject:[v description]];
+            }
+            self.sel[g[@"key"]] = set;
+        }
+        self.expanded = [NSMutableSet set];
+        self.navigationItem.leftBarButtonItem =
+            [[UIBarButtonItem alloc] initWithTitle:@"关闭" style:UIBarButtonItemStylePlain target:self action:@selector(closeSelf)];
+        self.navigationItem.rightBarButtonItem =
+            [[UIBarButtonItem alloc] initWithTitle:@"保存" style:UIBarButtonItemStyleDone target:self action:@selector(saveSettings)];
+    }
+    return self;
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv {
+    return (NSInteger)self.groups.count;
+}
+
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section {
+    NSDictionary *g = self.groups[section];
+    return [self.expanded containsObject:g[@"key"]] ? (NSInteger)[g[@"items"] count] : 0;
+}
+
+- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)section {
+    return 44;
+}
+
+- (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)section {
+    NSDictionary *g = self.groups[section];
+    NSString *key = g[@"key"];
+    NSSet *set = self.sel[key];
+    BOOL open = [self.expanded containsObject:key];
+    CGFloat w = tv.bounds.size.width;
+
+    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 44)];
+    UIButton *h = [UIButton buttonWithType:UIButtonTypeSystem];
+    h.frame = CGRectMake(4, 0, w - 96, 44);
+    h.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    NSString *t = [NSString stringWithFormat:@"%@ %@   已选 %lu",
+                   open ? @"▾" : @"▸", g[@"title"], (unsigned long)set.count];
+    [h setTitle:t forState:UIControlStateNormal];
+    h.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    h.tag = section;
+    [h addTarget:self action:@selector(toggleGroup:) forControlEvents:UIControlEventTouchUpInside];
+    [v addSubview:h];
+
+    UIButton *all = [UIButton buttonWithType:UIButtonTypeSystem];
+    all.frame = CGRectMake(w - 88, 0, 80, 44);
+    BOOL full = (set.count > 0 && set.count == [g[@"items"] count]);
+    [all setTitle:(full ? @"清空" : @"全选") forState:UIControlStateNormal];
+    all.titleLabel.font = [UIFont systemFontOfSize:14];
+    all.tag = section;
+    [all addTarget:self action:@selector(toggleAll:) forControlEvents:UIControlEventTouchUpInside];
+    [v addSubview:all];
+    return v;
+}
+
+- (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)section {
+    return @"不勾选 = 整池随机；勾选后只从勾选项里随机。";
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:@"opt"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"opt"];
+    NSDictionary *g = self.groups[ip.section];
+    NSArray *items = g[@"items"];
+    if ((NSUInteger)ip.row >= items.count) return cell;
+    NSDictionary *it = items[ip.row];
+    cell.textLabel.text = it[@"t"];
+    cell.textLabel.font = [UIFont systemFontOfSize:15];
+    cell.accessoryType = [self.sel[g[@"key"]] containsObject:it[@"v"]]
+        ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    NSDictionary *g = self.groups[ip.section];
+    NSArray *items = g[@"items"];
+    if ((NSUInteger)ip.row >= items.count) return;
+    NSDictionary *it = items[ip.row];
+    NSMutableSet *set = self.sel[g[@"key"]];
+    if ([set containsObject:it[@"v"]]) [set removeObject:it[@"v"]];
+    else [set addObject:it[@"v"]];
+    [tv reloadSections:[NSIndexSet indexSetWithIndex:ip.section] withRowAnimation:UITableViewRowAnimationNone];
+}
+
+- (void)toggleGroup:(UIButton *)b {
+    NSDictionary *g = self.groups[b.tag];
+    NSString *key = g[@"key"];
+    if ([self.expanded containsObject:key]) [self.expanded removeObject:key];
+    else [self.expanded addObject:key];
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:b.tag]
+                 withRowAnimation:UITableViewRowAnimationFade];
+}
+
+- (void)toggleAll:(UIButton *)b {
+    NSDictionary *g = self.groups[b.tag];
+    NSMutableSet *set = self.sel[g[@"key"]];
+    NSArray *items = g[@"items"];
+    BOOL full = (set.count > 0 && set.count == items.count);
+    [set removeAllObjects];
+    if (!full) {
+        for (NSDictionary *it in items) [set addObject:it[@"v"]];
+    }
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:b.tag]
+                 withRowAnimation:UITableViewRowAnimationNone];
+}
+
+- (void)closeSelf {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)saveSettings {
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    for (NSDictionary *g in self.groups) {
+        out[g[@"key"]] = [self.sel[g[@"key"]] allObjects];
+    }
+    NSDictionary *resp = helperCall(@{@"cmd": @"save-settings", @"settings": out});
+    BOOL ok = [resp[@"ok"] boolValue];
+    ss_log([NSString stringWithFormat:@"save-settings ok=%d resp=%@", ok, resp]);
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:(ok ? @"已保存" : @"保存失败")
+                                                              message:(resp[@"msg"] ?: @"")
+                                                       preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
+        if (ok) [self dismissViewControllerAnimated:YES completion:nil];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 @end
