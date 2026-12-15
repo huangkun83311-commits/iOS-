@@ -140,7 +140,27 @@ static NSArray<NSString *> *kc_attr_keys(void) {
              (__bridge id)kSecAttrType, (__bridge id)kSecAttrCreator,
              (__bridge id)kSecAttrIsInvisible, (__bridge id)kSecAttrIsNegative,
              (__bridge id)kSecAttrAccessible, (__bridge id)kSecAttrSynchronizable,
-             (__bridge id)kSecAttrGeneric];
+             (__bridge id)kSecAttrGeneric,
+             // keys 类（对称密钥）必须补齐这些，否则导回去 App 用自己的条件查不到它。
+             (__bridge id)kSecAttrApplicationLabel, (__bridge id)kSecAttrApplicationTag,
+             (__bridge id)kSecAttrKeyClass, (__bridge id)kSecAttrKeyType,
+             (__bridge id)kSecAttrKeySizeInBits, (__bridge id)kSecAttrEffectiveKeySize,
+             (__bridge id)kSecAttrIsPermanent, (__bridge id)kSecAttrIsSensitive,
+             (__bridge id)kSecAttrIsExtractable];
+}
+
+// 这些属性的值是数字 / 布尔，JSON 里必须保持数字类型，写成字符串回填时会被钥匙串拒掉。
+static BOOL kc_is_number_attr(NSString *k) {
+    return [k isEqualToString:(__bridge id)kSecAttrType]
+        || [k isEqualToString:(__bridge id)kSecAttrCreator]
+        || [k isEqualToString:(__bridge id)kSecAttrIsInvisible]
+        || [k isEqualToString:(__bridge id)kSecAttrIsNegative]
+        || [k isEqualToString:(__bridge id)kSecAttrSynchronizable]
+        || [k isEqualToString:(__bridge id)kSecAttrKeySizeInBits]
+        || [k isEqualToString:(__bridge id)kSecAttrEffectiveKeySize]
+        || [k isEqualToString:(__bridge id)kSecAttrIsPermanent]
+        || [k isEqualToString:(__bridge id)kSecAttrIsSensitive]
+        || [k isEqualToString:(__bridge id)kSecAttrIsExtractable];
 }
 
 static NSDictionary *kc_serialize_item(NSDictionary *attrs, NSString *cls) {
@@ -148,8 +168,14 @@ static NSDictionary *kc_serialize_item(NSDictionary *attrs, NSString *cls) {
     for (NSString *k in kc_attr_keys()) {
         id v = attrs[k];
         if (!v) continue;
-        if ([v isKindOfClass:[NSData class]]) d[k] = [v base64EncodedStringWithOptions:0];
-        else d[k] = [v description];
+        if ([v isKindOfClass:[NSData class]]) {
+            // Data 型属性统一加前缀，导入时据此还原成 NSData（老格式没有前缀，仍在导入侧兜底）。
+            d[k] = [@"b64:" stringByAppendingString:[v base64EncodedStringWithOptions:0]];
+        } else if ([v isKindOfClass:[NSNumber class]]) {
+            d[k] = v;
+        } else {
+            d[k] = [v description];
+        }
     }
     NSData *data = attrs[(__bridge id)kSecValueData];
     if (data) d[@"data"] = [data base64EncodedStringWithOptions:0];
@@ -236,40 +262,72 @@ static void kc_wipe(void) {
     }
 }
 
+// JSON 里的值 → 钥匙串要的类型（Number 原样、b64: 前缀还原成 Data、老格式兜底）。
+static id kc_value_for_attr(NSString *k, id v) {
+    if (![v isKindOfClass:[NSString class]]) return v;
+    NSString *s = (NSString *)v;
+    if ([s hasPrefix:@"b64:"]) {
+        return [[NSData alloc] initWithBase64EncodedString:[s substringFromIndex:4] options:0] ?: s;
+    }
+    if (kc_is_number_attr(k)) return @([s longLongValue]);
+    if ([k isEqualToString:(__bridge id)kSecAttrGeneric]) {
+        // 老格式：generic 是裸 base64
+        NSData *raw = [[NSData alloc] initWithBase64EncodedString:s options:0];
+        return raw ?: s;
+    }
+    return s;
+}
+
 static void kc_import(NSString *dir) {
     NSData *d = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:kRelKeychain]];
     if (!d) { ss_probe("keychain-import", @"no keychain.json"); return; }
     NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
     NSArray *items = obj[@"items"];
-    NSUInteger ok = 0;
+    NSUInteger ok = 0, dup = 0, bad = 0;
     for (NSDictionary *row in items) {
         NSString *cls = row[@"class"] ?: @"genp";
         NSString *secClass = [cls isEqualToString:@"keys"] ? (__bridge id)kSecClassKey
                             : [cls isEqualToString:@"inet"] ? (__bridge id)kSecClassInternetPassword
                             : (__bridge id)kSecClassGenericPassword;
-        // 先删同标识旧条目，避免重复。
-        NSMutableDictionary *del = [NSMutableDictionary dictionary];
-        del[(__bridge id)kSecClass] = secClass;
-        for (NSString *k in @[(__bridge id)kSecAttrAccount, (__bridge id)kSecAttrService, (__bridge id)kSecAttrAccessGroup]) {
-            if (row[k]) del[k] = row[k];
+        // 只有带"身份"（account / service / accessGroup）的条目才做"同标识先删"。
+        // keys 类没有这些字段，按 class 删会把本次刚导进去的其他密钥一起抹掉——上一版只剩 1 条就是这么来的。
+        BOOL hasIdentity = (row[(__bridge id)kSecAttrAccount] != nil
+                            || row[(__bridge id)kSecAttrService] != nil
+                            || row[(__bridge id)kSecAttrAccessGroup] != nil
+                            || row[(__bridge id)kSecAttrApplicationLabel] != nil);
+        if (hasIdentity) {
+            NSMutableDictionary *del = [NSMutableDictionary dictionary];
+            del[(__bridge id)kSecClass] = secClass;
+            for (NSString *k in @[(__bridge id)kSecAttrAccount, (__bridge id)kSecAttrService,
+                                  (__bridge id)kSecAttrAccessGroup, (__bridge id)kSecAttrApplicationLabel]) {
+                if (row[k]) del[k] = kc_value_for_attr(k, row[k]);
+            }
+            SecItemDelete((__bridge CFDictionaryRef)del);
         }
-        SecItemDelete((__bridge CFDictionaryRef)del);
 
         NSMutableDictionary *add = [NSMutableDictionary dictionary];
         add[(__bridge id)kSecClass] = secClass;
         for (NSString *k in kc_attr_keys()) {
             if (!row[k]) continue;
-            if ([k isEqualToString:(__bridge id)kSecAttrGeneric]) {
-                add[k] = [[NSData alloc] initWithBase64EncodedString:row[k] options:0];
-            } else {
-                add[k] = row[k];
-            }
+            id v = kc_value_for_attr(k, row[k]);
+            if (v) add[k] = v;
         }
-        if (row[@"data"]) add[(__bridge id)kSecValueData] = [[NSData alloc] initWithBase64EncodedString:row[@"data"] options:0];
+        if (row[@"data"]) {
+            NSData *vd = [[NSData alloc] initWithBase64EncodedString:row[@"data"] options:0];
+            if (vd) add[(__bridge id)kSecValueData] = vd;
+        }
         OSStatus st = SecItemAdd((__bridge CFDictionaryRef)add, NULL);
         if (st == errSecSuccess) ok++;
+        else if (st == errSecDuplicateItem) dup++;
+        else bad++;
     }
-    ss_probe("keychain-import", [NSString stringWithFormat:@"imported=%lu/%lu", (unsigned long)ok, (unsigned long)items.count]);
+    ss_probe("keychain-import", [NSString stringWithFormat:@"imported=%lu/%lu dup=%lu bad=%lu",
+                                 (unsigned long)ok, (unsigned long)items.count,
+                                 (unsigned long)dup, (unsigned long)bad]);
+    // 立刻回读一次，条数对不上就说明有条目没落地，日志里一眼可见。
+    NSArray *back = kc_collect();
+    ss_probe("keychain-import", [NSString stringWithFormat:@"verify=%lu/%lu",
+                                 (unsigned long)(back ? back.count : 0), (unsigned long)items.count]);
 }
 
 #pragma mark - 命令文件监听（与 root 助手握手）

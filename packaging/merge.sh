@@ -29,7 +29,7 @@ find "$W"/m/var/jb/Applications/SwitchPad.app -type f ! -name SwitchPad -exec ch
 cat > "$W"/m/DEBIAN/control <<'EOF'
 Package: com.kun.akunbackup
 Name: AKUN备份
-Version: 1.0.2
+Version: 1.0.3
 Architecture: iphoneos-arm64
 Section: Applications
 Depends: ellekit
@@ -64,6 +64,6 @@ EOF
 chmod 755 "$W"/m/DEBIAN/postinst "$W"/m/DEBIAN/postrm
 
 mkdir -p "$OUT"
-dpkg-deb --root-owner-group -b "$W"/m "$OUT"/com.kun.akunbackup_1.0.2_iphoneos-arm64.deb
+dpkg-deb --root-owner-group -b "$W"/m "$OUT"/com.kun.akunbackup_1.0.3_iphoneos-arm64.deb
 rm -rf "$W"
 ls -l "$OUT"
