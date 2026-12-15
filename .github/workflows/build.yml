@@ -7,7 +7,9 @@ on:
 
 jobs:
   allinone:
-    runs-on: macos-latest
+    # macos-latest 现在是 arm64 池，官方明说容量紧张、排队可能很久（会等到被取消）。
+    # 换 Intel 池（macos-13）交叉编译到 arm64 目标，池子宽裕得多。
+    runs-on: macos-13
     steps:
       - uses: actions/checkout@v4
 
