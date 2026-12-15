@@ -1141,22 +1141,24 @@ static void flushPrefs(void) {
     sh(@"killall -9 cfprefsd 2>/dev/null");
 }
 
-static NSString *timestampName(void) {
+static NSString *timestampNameFor(NSDate *date) {
     NSDateFormatter *f = [[NSDateFormatter alloc] init];
     f.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
     f.dateFormat = @"yyyy-MM-dd-HH-mm-ss";
-    return [f stringFromDate:[NSDate date]];
+    return [f stringFromDate:date ?: [NSDate date]];
 }
 
-// 容器内这份凭证快照是注入层在 App 运行时抄下来的，备份只需要把它打进 tar 即可。
-static NSInteger keychainCountInContainer(NSString *dir) {
-    NSString *p = [dir stringByAppendingPathComponent:kRelKeychain];
-    NSData *d = [NSData dataWithContentsOfFile:p];
-    if (!d.length) return 0;
-    id o = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
-    if (![o isKindOfClass:[NSDictionary class]]) return 0;
-    id items = o[@"items"];
-    return [items isKindOfClass:[NSArray class]] ? (NSInteger)[items count] : 0;
+static NSString *timestampName(void) {
+    return timestampNameFor([NSDate date]);
+}
+
+// 凭证条目数直接从"已经打好的 tar"里数，保证与包里实际内容一致
+// （早先在容器目录里读，读到的和实际打进去的不是同一份，meta 里一直是 0）。
+static NSInteger keychainCountInTar(NSString *tar) {
+    NSString *out = sh_out([NSString stringWithFormat:
+        @"tar -xOf '%@' Documents/.session/keychain.json 2>/dev/null | grep -c '\"class\"' 2>/dev/null", tar]);
+    NSInteger n = out.integerValue;
+    return n > 0 ? n : 0;
 }
 
 static NSDictionary *cmdBackup(NSString *name) {
@@ -1227,9 +1229,11 @@ static NSDictionary *cmdBackup(NSString *name) {
     }
     STAGE(@"tar app groups");
 
-    NSInteger kcCount = keychainCountInContainer(dir);
+    NSInteger kcCount = keychainCountInTar(tar);
     if (kcCount <= 0) {
-        helper_log([NSString stringWithFormat:@"backup %@ 无钥匙串凭证（App 上次登录后没抄过分）", name]);
+        helper_log([NSString stringWithFormat:@"backup %@ 无钥匙串凭证（App 登录后没抄过分，切回去要重新登录）", name]);
+    } else {
+        helper_log([NSString stringWithFormat:@"backup %@ 带凭证 %ld 条", name, (long)kcCount]);
     }
     NSMutableDictionary *meta = [@{
         @"name": name,
@@ -1378,14 +1382,20 @@ static NSDictionary *cmdDelete(NSString *name) {
     return @{@"ok": @YES, @"msg": @"已删除备份"};
 }
 
+// 新建环境包也按时间戳命名，跟普通备份同一套规则（列表里按名字排就等于按时间排）。
+// 同秒撞名就往后顺延一秒，绝不覆盖已经存在的包。
 static NSString *nextEnvName(NSDictionary *reg) {
-    for (int n = 1; n < 1000; n++) {
-        NSString *cand = [NSString stringWithFormat:@"新环境-%d", n];
+    NSDate *now = [NSDate date];
+    for (int i = 0; i < 300; i++) {
+        NSString *cand = timestampNameFor([now dateByAddingTimeInterval:i]);
         BOOL exists = NO;
         for (NSDictionary *p in reg[@"profiles"]) {
             if ([p[@"name"] isEqualToString:cand]) { exists = YES; break; }
         }
-        if (!exists) return cand;
+        if (!exists && ![[NSFileManager defaultManager]
+                fileExistsAtPath:[kProfileDir stringByAppendingPathComponent:cand]]) {
+            return cand;
+        }
     }
     return timestampName();
 }
